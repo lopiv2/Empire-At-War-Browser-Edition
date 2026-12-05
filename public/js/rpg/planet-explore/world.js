@@ -23,6 +23,82 @@ const EYE_BACK = 95; // chase camera distance behind the avatar
 const EYE_UP = 48; // chase camera height above the avatar
 const CHUNK_BUILD_PER_FRAME = 2; // mesh build budget: no hitches while walking
 
+// Reference authored maps whose environments (light rig + land skies) dress
+// generated terrain of the matching biome. Same skies the battles use.
+const REFERENCE_MAPS = {
+  arid: '_LAND_PLANET_TATOOINE_02.TED',
+  snow: '_LAND_PLANET_HOTH_02.TED'
+};
+
+/**
+ * Dresses the scene with a real authored environment: light rig, fog and
+ * the land skydome model. Mirrors LandGame.applyEnvironment()
+ * (public/js/game/landgame.js): first landSkies entry, skydome-shader
+ * meshes get skyMaterial(), the rest render depthless behind everything.
+ * Returns null when the reference map cannot load (plain bg color remains).
+ */
+async function buildReferenceSky(THREE, biome) {
+  const [{ loadMap }, { loadModel, lighting, setPlanetEnvironment }, { loadALO }, { skyMaterial, drawSky }] = await Promise.all([
+    import('../../ted.js'),
+    import('../../model.js'),
+    import('../../alo.js'),
+    import('../../game/terrain.js')
+  ]);
+  const map = await loadMap(REFERENCE_MAPS[biome]);
+  const env = (map.environments || []).find(e => e.name !== 'Cinematic') || map.environments[0] || map.environment;
+  if (!env) return null;
+  setPlanetEnvironment(env);
+  const [sun, f1, f2] = env.lights;
+  const n = v => new THREE.Vector3(...v).normalize();
+  lighting.sunDir.value.copy(n(sun.dir));
+  lighting.sunColor.value.setRGB(...sun.color.map(c => c * 1.6));
+  lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(c => c * 2 * (sun.intensity ?? 0.5)));
+  lighting.fillDir.value.copy(n(f1.dir).add(n(f2.dir)).normalize());
+  lighting.fillColor.value.setRGB(...f1.color.map((c, i) => (c + f2.color[i]) * 0.8));
+  lighting.fillColor2.value.setRGB(0, 0, 0);
+  lighting.fillWrap.value = 0;
+  lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
+  lighting.shadowTint.value.setRGB(-1, -1, -1);
+
+  const sky = new THREE.Scene();
+  const ticks = [];
+  for (const type of env.landSkies || []) {
+    const file = type.str('Land_Model_Name');
+    const inst = await loadModel(file).catch(() => null);
+    if (!inst) continue;
+    inst.root.scale.setScalar(type.num('Scale_Factor', 1));
+    const [ax, az] = env.skyAngles?.[type.name.toUpperCase()] || [0, 0];
+    inst.root.quaternion
+      .setFromEuler(new THREE.Euler((ax * Math.PI) / 180, 0, (az * Math.PI) / 180, 'ZYX'))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+    const data = await loadALO(file).catch(() => null);
+    const domes = new Map(
+      (data ? data.meshes : [])
+        .filter(m => /skydome/i.test(m.subs[0]?.material.shader || ''))
+        .map(m => [m.name.toUpperCase(), m.subs[0].material.params])
+    );
+    for (const [name, node] of inst.meshByName)
+      node.traverse(o => {
+        if (!o.isMesh) return;
+        const params = domes.get(name);
+        if (params) {
+          o.material = skyMaterial(params);
+          ticks.push(o.material.userData.tick);
+        } else {
+          const src = o.material;
+          o.material = src.clone();
+          if (src.uniforms?.map) o.material.uniforms.map.value = src.uniforms.map.value;
+          o.material.depthTest = false;
+          o.material.depthWrite = false;
+        }
+        o.frustumCulled = false;
+      });
+    sky.add(inst.root);
+    break;
+  }
+  return { sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome] };
+}
+
 // Scatterable layer kinds per biome (subset of the biome's layer kinds;
 // rocks read best on rock/ground, never on water/concrete pads).
 const SCATTER_KINDS = { arid: [5, 2], snow: [5, 7, 3] };
@@ -125,6 +201,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(side * 0.3, side * 0.2, side * 0.6);
   scene.add(sun);
+
+  // Reference skydome + authored light rig (falls back to bg color offline).
+  let skyState = null;
+  try {
+    skyState = await buildReferenceSky(THREE, biome);
+  } catch (e) {
+    console.warn('explore sky:', e.message);
+  }
+  renderer.autoClear = false;
 
   // Height/surface facades: the global field (or single mesh terrain)
   // plugged into the engine queries, which only read documented fields.
@@ -242,7 +327,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hud = document.createElement('div');
   hud.style.cssText =
     'position:fixed;left:12px;top:12px;z-index:10;background:#020608cc;color:#d7f3ff;font:12px/1.6 monospace;padding:10px 12px;border-radius:8px;border:1px solid #4fd2ff33';
-  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
+  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}${skyState ? ` sky=${skyState.name}` : ''}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
   container.appendChild(hud);
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
@@ -318,6 +403,14 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       hudStream.innerHTML = `<br>chunks=${streamStats.loaded.size} (L0=${l0}) tris=${tris} inst=${instances}${mem !== null ? ` mem=${mem}MB` : ''}<br>`;
     }
 
+    // Authored skydome first (domes track the eye), then the world.
+    renderer.clear();
+    if (skyState) {
+      for (const f of skyState.ticks) f(dt);
+      for (const d of skyState.sky.children) d.position.setFromMatrixPosition(camera.matrixWorld);
+      skyState.drawSky(renderer, skyState.sky, camera);
+      renderer.clearDepth();
+    }
     renderer.render(scene, camera);
   };
   requestAnimationFrame(tick);
@@ -336,6 +429,11 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       renderer.domElement.removeEventListener('click', onClick);
       hud.remove();
       disposeStream();
+      if (skyState)
+        skyState.sky.traverse(o => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
+        });
       renderer.dispose();
       renderer.domElement.remove();
     }

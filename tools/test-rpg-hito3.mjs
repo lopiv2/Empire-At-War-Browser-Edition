@@ -168,6 +168,8 @@ const chunks = await mod('js/rpg/planet-explore/chunks.js');
   const src = read('js/rpg/planet-explore/world.js');
   for (const token of ['buildSharedMaterial', 'selectChunks', 'pruneCache', 'scatterChunk', 'planet-worker', 'CHUNK_BUILD_PER_FRAME'])
     assert.ok(src.includes(token), `world.js streams chunks (${token})`);
+  for (const token of ['drawSky', 'setPlanetEnvironment', 'landSkies', 'REFERENCE_MAPS'])
+    assert.ok(src.includes(token), `world.js reuses authored skies (${token})`);
 }
 
 // --- rpg.html big-field demos ---
