@@ -479,6 +479,32 @@
         background: transparent;
         border-color: var(--line-hi);
       }
+      #debugLinks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0 0;
+      }
+      #debugLinks a {
+        font: 600 12px/1 var(--disp);
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        text-decoration: none;
+        color: var(--bone);
+        padding: 10px 15px 10px 17px;
+        background: transparent;
+        border: 1px solid var(--line-hi);
+        box-shadow: inset 3px 0 0 var(--imp);
+      }
+      #debugLinks a:hover {
+        color: var(--bone);
+        background: var(--imp);
+        border-color: var(--imp);
+      }
+      #debugLinks a:focus-visible {
+        outline: 2px solid var(--imp);
+        outline-offset: 2px;
+      }
       button.go {
         display: flex;
         justify-content: space-between;
@@ -1288,6 +1314,22 @@
           game archive: it is copied into this browser's storage once (a large mod takes a few minutes and needs its full size free) and
           removing it here deletes that copy. Mods are laid over the game in the order shown, the last on top. A total conversion needs the
           whole game under it: the installed folder, or an archive of it.
+        </p>
+      </section>
+
+      <section class="mod-box">
+        <h2 class="rail">Debug <span class="tag">dev shortcuts</span></h2>
+        <div id="debugLinks">
+          <a href="viewer.html?model=EV_STARDESTROYER.ALO&debug">A · Model viewer</a>
+          <a href="play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT&debug">B · Space battle</a>
+          <a href="play.html?mode=land&debug">C · Land battle</a>
+          <a href="play.html?benchmark=100&debug">D · Benchmark 100</a>
+          <a href="play.html?debug">E · Conquest menu</a>
+        </div>
+        <p class="note">
+          Each link keeps <code>?debug</code> so the floating debug panel opens on the target page (toggle with
+          <code>F9</code>, also accepts <code>?05</code>). For <em>E</em> choose Conquest in the game menu: galactic
+          campaigns have no direct auto-start URL.
         </p>
       </section>
 

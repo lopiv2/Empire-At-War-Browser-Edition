@@ -50,4 +50,14 @@ for (const link of [
 
 for (const html of ['play.html', 'index.html']) assert.ok(read(html).includes('js/rpg/debug-panel.js'), html + ' loads the debug panel');
 
+const index = read('index.html');
+assert.ok(index.includes('id="debugLinks"'), 'index has debug links section');
+for (const link of [
+  'viewer.html?model=EV_STARDESTROYER.ALO',
+  'play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT',
+  'play.html?mode=land',
+  'play.html?benchmark=100'
+])
+  assert.ok(index.includes(link), 'index links to ' + link);
+
 console.log('ok test-rpg-debug.mjs');
