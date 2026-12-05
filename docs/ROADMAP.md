@@ -94,7 +94,7 @@ Objetivo: precios vivos sobre la economía fiscal existente.
 
 ## HITO 6 — Simulación galáctica persistente
 
-> Status 2026-12-06: implemented, awaiting in-browser verification
+> Status 2026-12-06: implemented and user-verified in browser
 > (`public/js/rpg/galaxy-sim/data|model|sim.js`, viewer at `rpg.html?galaxy=SEED`,
 > generic save slots in `persist.js`, `tools/test-rpg-hito6.mjs`).
 > Scope note: autonomous sim over the real planet map with abstract fleets
