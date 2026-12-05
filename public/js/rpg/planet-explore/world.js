@@ -26,8 +26,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const THREE = await import('three');
   const { makePlanetTerrain, CELL } = await import('./gen.js');
   if (CELL !== GEN_CELL) throw new Error('gen/terrain CELL mismatch');
-  const { buildTerrain, buildWater, heightAt } = await import('../game/terrain.js');
-  const { surfaceAt, SURFACES } = await import('../game/landsurface.js');
+  const { buildTerrain, buildWater, heightAt } = await import('../../game/terrain.js');
+  const { surfaceAt, SURFACES } = await import('../../game/landsurface.js');
 
   const t = makePlanetTerrain(seed, { n, biome });
   const side = (n - 1) * CELL;

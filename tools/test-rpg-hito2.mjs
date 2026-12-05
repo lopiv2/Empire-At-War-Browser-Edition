@@ -107,6 +107,13 @@ assert.throws(() => gen.makePlanetTerrain(1, { biome: 'lava' }), /unknown biome/
   assert.ok(src.includes('buildTerrain'), 'world.js renders through buildTerrain');
   assert.ok(src.includes('heightAt'), 'world.js grounds through heightAt');
   assert.ok(src.includes('surfaceAt'), 'world.js reports surfaceAt');
+  // Every relative dynamic import must resolve to a real file (regression:
+  // '../game/…' from planet-explore/ used to 404 as js/rpg/game/…).
+  const dir = path.join(pub, 'js/rpg/planet-explore');
+  for (const m of src.matchAll(/import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+    const target = path.normalize(path.join(dir, m[1]));
+    assert.ok(fs.existsSync(target), `world.js dynamic import resolves: ${m[1]} -> ${path.relative(pub, target)}`);
+  }
 }
 
 // --- rpg.html explore wiring ---
