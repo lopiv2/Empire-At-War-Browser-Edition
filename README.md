@@ -19,6 +19,15 @@
 
 # Empire at War: Browser Edition
 
+> **About this fork — Galaxy mode (Project Vision).**
+> This is a fork of [Glenn332/Empire-At-War-Browser-Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition)
+> scoped to implementing **Galaxy mode**: a persistent open-world **RPG / sandbox layer** on top of the
+> existing engine, with a **living economy à la X4** (simulated supply/demand, stations, trade routes,
+> autonomous factions). The base game modes (space/land skirmish, Galactic Conquest, multiplayer) are kept
+> intact — Galaxy is added as independent, disableable modules under `public/js/rpg/`.
+> See [`docs/PROJECT_VISION.md`](docs/PROJECT_VISION.md) (vision) and [`docs/ROADMAP.md`](docs/ROADMAP.md)
+> (HITO 0–9: explorable planets → RPG core → dynamic economy → persistent galactic sim → procedural missions).
+
 *Star Wars: Empire at War* came out in 2006, and *Forces of Corruption* followed it. Nearly twenty years on, people
 still play them, and the modding community keeps them alive with huge total-conversion mods. The original engine has
 not kept up. It is 32-bit and single-threaded, and it was built for the hardware of its day. Large mod battles can
