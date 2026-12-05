@@ -40,6 +40,13 @@ const panel = read('js/rpg/debug-panel.js');
 assert.ok(panel.includes('swr-debug'), 'panel mounts #swr-debug');
 assert.ok(panel.includes('F9'), 'panel documents F9 toggle');
 assert.ok(panel.includes("has('05')") || panel.includes('05'), 'panel accepts ?05 alias');
+for (const link of [
+  'viewer.html?model=EV_STARDESTROYER.ALO',
+  'play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT',
+  'play.html?mode=land',
+  'play.html?benchmark=100'
+])
+  assert.ok(panel.includes(link), 'panel links to ' + link);
 
 for (const html of ['play.html', 'index.html']) assert.ok(read(html).includes('js/rpg/debug-panel.js'), html + ' loads the debug panel');
 
