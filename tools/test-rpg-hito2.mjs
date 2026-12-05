@@ -98,6 +98,20 @@ assert.throws(() => gen.makePlanetTerrain(1, { n: 8 }), /n must be/);
 assert.throws(() => gen.makePlanetTerrain(1, { n: 256 }), /n must be/);
 assert.throws(() => gen.makePlanetTerrain(1, { biome: 'lava' }), /unknown biome/);
 
+// --- move.js: shooter-compatible strafe, unit-tested in Node ---
+{
+  const src = read('js/rpg/planet-explore/move.js');
+  assert.ok(!/^\s*import\s/m.test(src), 'move.js must have zero static imports');
+  const { stepPlane } = await mod('js/rpg/planet-explore/move.js');
+  // Facing +X: W advances on +X, D strafes toward screen right (-Y in Z-up).
+  assert.deepEqual(stepPlane(0, 0, 0, 1, 0, 100, 1), { x: 100, y: 0 });
+  const d = stepPlane(0, 0, 0, 0, 1, 100, 1);
+  assert.ok(Math.abs(d.x) < 1e-9 && d.y < -99.99, `D goes screen-right (got ${d.x},${d.y})`);
+  // Diagonal input is normalized like pilotStep (no sqrt(2) speed boost).
+  const diag = stepPlane(0, 0, 0, 1, 1, 100, 1);
+  assert.ok(Math.abs(Math.hypot(diag.x, diag.y) - 100) < 1e-9, 'diagonal normalized');
+}
+
 // --- world.js: engine-backed, lazily loaded ---
 {
   const src = read('js/rpg/planet-explore/world.js');

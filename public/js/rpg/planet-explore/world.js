@@ -25,6 +25,7 @@ const EYE_UP = 48; // chase camera height above the avatar
 export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, container = document.body } = {}) {
   const THREE = await import('three');
   const { makePlanetTerrain, CELL } = await import('./gen.js');
+  const { stepPlane } = await import('./move.js');
   if (CELL !== GEN_CELL) throw new Error('gen/terrain CELL mismatch');
   const { buildTerrain, buildWater, heightAt } = await import('../../game/terrain.js');
   const { surfaceAt, SURFACES } = await import('../../game/landsurface.js');
@@ -53,10 +54,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   // THREE.CapsuleGeometry grows along Y, so the geometry is baked onto Z.
   const avatarGeo = new THREE.CapsuleGeometry(8, 24, 4, 12);
   avatarGeo.rotateX(Math.PI / 2);
-  const avatar = new THREE.Mesh(
-    avatarGeo,
-    new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 })
-  );
+  const avatar = new THREE.Mesh(avatarGeo, new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 }));
   scene.add(avatar);
 
   const camera = new THREE.PerspectiveCamera(70, 1, 1, side * 6);
@@ -121,16 +119,13 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       fpsAt = now;
     }
 
-    // Camera-relative planar movement.
+    // Camera-relative planar movement (same convention as shooter.js pilotStep).
     const fwd = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
     const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK;
-    const fx = Math.cos(yaw),
-      fy = Math.sin(yaw);
-    pos.x += (fx * fwd - fy * strafe) * speed * dt;
-    pos.y += (fy * fwd + fx * strafe) * speed * dt;
-    pos.x = Math.min(side, Math.max(0, pos.x));
-    pos.y = Math.min(side, Math.max(0, pos.y));
+    const moved = stepPlane(pos.x, pos.y, yaw, fwd, strafe, speed, dt);
+    pos.x = Math.min(side, Math.max(0, moved.x));
+    pos.y = Math.min(side, Math.max(0, moved.y));
 
     // Gravity + ground clamp via the same query the battles use.
     const groundZ = heightAt(t, pos.x, pos.y);
