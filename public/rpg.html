@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SWR RPG · HITO 1 probe</title>
+    <link rel="icon" href="favicon.ico" sizes="48x48" />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        background: #010307;
+        color: #d7f3ff;
+        font: 13px/1.6 monospace;
+        padding: 24px;
+        max-width: 900px;
+      }
+      h1 {
+        font-size: 18px;
+        color: #4fd2ff;
+      }
+      a {
+        color: #4fd2ff;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0;
+      }
+      .row a {
+        border: 1px solid #4fd2ff55;
+        border-radius: 6px;
+        padding: 4px 10px;
+        text-decoration: none;
+      }
+      pre {
+        background: #020608;
+        border: 1px solid #4fd2ff33;
+        border-radius: 8px;
+        padding: 12px;
+        white-space: pre-wrap;
+      }
+      .ok {
+        color: #7dffb0;
+      }
+      .bad {
+        color: #ff8a8a;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>◆ SWR RPG · HITO 1 — sonda de integración (solo lectura)</h1>
+    <p>
+      Sin juego vivo esta página muestra el estado de los adaptadores y la respuesta honesta (<code>no live game</code>). Con juego vivo,
+      usa el panel de <code>play.html?debug</code>.
+    </p>
+    <div class="row">
+      <a href="viewer.html?model=EV_STARDESTROYER.ALO&debug">A · Model viewer</a>
+      <a href="play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT&debug">B · Space battle</a>
+      <a href="play.html?mode=land&debug">C · Land battle</a>
+      <a href="play.html?benchmark=100&debug">D · Benchmark 100</a>
+      <a href="play.html?debug">E · Conquest menu</a>
+    </div>
+    <pre id="out">cargando…</pre>
+    <script type="module">
+      import { isRpgEnabled, RPG_PREFIX } from './js/rpg/flags.js';
+      import { registerRpgType, listRpgTypes, clearRpgTypes } from './js/rpg/registry.js';
+      import { recent, EVENTS } from './js/rpg/events.js';
+      import { describeGalaxy, listPlanets } from './js/rpg/galaxy-adapter.js';
+      import { describeTerrain } from './js/rpg/terrain-adapter.js';
+      import { describeSaveSupport } from './js/rpg/save-adapter.js';
+
+      const probe = new URLSearchParams(location.search).has('probe');
+      registerRpgType(RPG_PREFIX + 'PROBE', { note: 'self-test' });
+      const report = {
+        rpgFlag: isRpgEnabled(),
+        prefix: RPG_PREFIX,
+        registry: listRpgTypes(),
+        events: { known: EVENTS, log: recent(5) },
+        galaxy: describeGalaxy(),
+        planets: listPlanets(),
+        terrain: describeTerrain(),
+        save: await describeSaveSupport().catch(e => ({ ok: false, reason: e.message }))
+      };
+      clearRpgTypes();
+      document.getElementById('out').textContent = JSON.stringify(report, null, 1);
+      if (probe) console.log('[rpg-probe]', report);
+    </script>
+  </body>
+</html>

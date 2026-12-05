@@ -14,6 +14,9 @@
 
 ## HITO 1 — Arquitectura de integración (sin gameplay nuevo)
 
+> Estado 2026-12-06: implementado y verificado (ver `public/js/rpg/*.js`, `public/rpg.html`, `tools/test-rpg-hito1.mjs`).
+> Solo lectura + eventos; `applyGalaxy`/restore quedan para HITO 4/6.
+
 Objetivo: enchufes RPG sin tocar núcleo.
 
 - Crear `public/js/rpg/` + `events.js` (bus sobre `enteredOrbit`, `onProductionEvent`, `storyCreditChange`), `flags.js` (`?rpg=1`), `registry.js` (tipos propios con prefijo `RPG_` para no colisionar con `db`).
