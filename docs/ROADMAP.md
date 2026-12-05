@@ -46,7 +46,12 @@ Objetivo: caminar a pie en terreno generado por semilla.
 - Demo: `rpg.html?planet=SEED&biome=arid`.
 - Riesgo: rendimiento de `buildTerrain` en `n=128` (16k vértices, OK).
 
-## HITO 3 — Streaming planetario (chunks + LOD + scatter)
+## HITO 3 — Streaming planetario (chunks + LOD)
+
+> Status 2026-12-06: implemented (`planet-explore/chunks.js|lod.js|scatter.js|
+> planet-worker.js`, chunked path in `world.js`, demos `rpg.html?planet=7&
+> biome=arid|snow&n=512`, `tools/test-rpg-hito3.mjs`). Awaiting in-browser
+> perf pass (target: walk 2 km without hitches; HUD shows chunks/tris/fps).
 
 Objetivo: mundos grandes sin malla gigante.
 

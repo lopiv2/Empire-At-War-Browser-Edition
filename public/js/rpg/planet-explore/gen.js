@@ -238,15 +238,21 @@ const BIOMES = {
   }
 };
 
+/** Hard cap for worker-generated fields (1024² cells ≈ 14 MB of grids). */
+export const FIELD_MAX = 1024;
+
 /**
- * Generates a terrain compatible with parseTerrain() output.
- * Deterministic: same seed + params => byte-identical heights/layers.
+ * Generates the raw field grids (heights, layers, shade, passability).
+ * Uncapped up to FIELD_MAX: chunk streaming (HITO 3) slices meshes out of
+ * the global field, so the field itself may be far bigger than one mesh.
+ * Deterministic: same seed + params => byte-identical grids.
  *
  * @param {number} seed any integer; drives relief, domain offset and patches.
- * @param {{n?: number, biome?: 'arid' | 'snow'}} opts n = cells per side (<= MAX_SIZE).
+ * @param {number} n cells per side, integer in [16, FIELD_MAX].
+ * @param {string} biome one of SUPPORTED_BIOMES.
  */
-export function makePlanetTerrain(seed, { n = 96, biome = 'arid' } = {}) {
-  if (!Number.isInteger(n) || n < 16 || n > MAX_SIZE) throw new Error(`n must be an integer in [16, ${MAX_SIZE}] (got ${n})`);
+export function generateField(seed, n, biome = 'arid') {
+  if (!Number.isInteger(n) || n < 16 || n > FIELD_MAX) throw new Error(`n must be an integer in [16, ${FIELD_MAX}] (got ${n})`);
   if (!BIOMES[biome]) throw new Error(`unknown biome ${JSON.stringify(biome)} (supported: ${SUPPORTED_BIOMES.join(', ')})`);
   const B = BIOMES[biome];
   const rand = rng32(seed);
@@ -330,9 +336,25 @@ export function makePlanetTerrain(seed, { n = 96, biome = 'arid' } = {}) {
     heights,
     layerIndex,
     shade,
+    step,
     layers: B.layers,
     water: B.water,
     clouds: { texture: 'W_Clouds00.tga', tile: 1000 },
     passability
   };
+}
+
+/**
+ * Generates a terrain compatible with parseTerrain() output.
+ * Single-mesh safety cap (MAX_SIZE): bigger worlds stream chunk meshes out
+ * of generateField() instead (see chunks.js). Deterministic.
+ *
+ * @param {number} seed any integer; drives relief, domain offset and patches.
+ * @param {{n?: number, biome?: 'arid' | 'snow'}} opts n = cells per side (<= MAX_SIZE).
+ */
+export function makePlanetTerrain(seed, { n = 96, biome = 'arid' } = {}) {
+  if (!Number.isInteger(n) || n < 16 || n > MAX_SIZE) throw new Error(`n must be an integer in [16, ${MAX_SIZE}] (got ${n})`);
+  const f = generateField(seed, n, biome);
+  const { step, ...terrain } = f;
+  return terrain;
 }

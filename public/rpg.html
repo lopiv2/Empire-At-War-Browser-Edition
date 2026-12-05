@@ -68,6 +68,8 @@
       <a href="play.html?debug">E · Conquest menu</a>
       <a href="rpg.html?planet=7&biome=arid">F · Walk arid 7</a>
       <a href="rpg.html?planet=7&biome=snow">G · Walk snow 7</a>
+      <a href="rpg.html?planet=7&biome=arid&n=512">H · Stream arid 7</a>
+      <a href="rpg.html?planet=7&biome=snow&n=512">I · Stream snow 7</a>
     </div>
     <pre id="out">loading…</pre>
     <script type="module">
@@ -91,13 +93,15 @@
         stage.style.cssText = 'position:fixed;inset:0';
         document.body.appendChild(stage);
         try {
-          const { SUPPORTED_BIOMES } = await import('./js/rpg/planet-explore/gen.js');
+          const { SUPPORTED_BIOMES, FIELD_MAX } = await import('./js/rpg/planet-explore/gen.js');
           const seed = parseInt(q.get('planet') || '1', 10);
           const biome = (q.get('biome') || 'arid').toLowerCase();
+          const n = parseInt(q.get('n') || '96', 10);
           if (!Number.isFinite(seed)) throw new Error('planet must be an integer seed');
           if (!SUPPORTED_BIOMES.includes(biome)) throw new Error(`unknown biome (supported: ${SUPPORTED_BIOMES.join(', ')})`);
+          if (!Number.isInteger(n) || n < 16 || n > FIELD_MAX) throw new Error(`n must be an integer in [16, ${FIELD_MAX}]`);
           const { createExploreWorld } = await import('./js/rpg/planet-explore/world.js');
-          await createExploreWorld({ seed, biome, n: 96, container: stage });
+          await createExploreWorld({ seed, biome, n, container: stage });
         } catch (e) {
           stage.innerHTML = `<pre>explore failed: ${e.message}\n<a href="rpg.html?probe">back to probe</a></pre>`;
         }
