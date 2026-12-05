@@ -1,0 +1,218 @@
+/* RPG overlay for planet exploration: mirrors the sandbox menu visual tokens
+ * (public/sandbox.css: gold on near-black, uppercase kickers, thin borders)
+ * under our own #rpgHud scope so the battle HUD stays untouched. */
+#rpgHud {
+  --gold: #c3ab02;
+  --gold-hi: #f0d64a;
+  --ink: #fdf8d4;
+  --dim: #a99f78;
+  --faint: rgba(253, 248, 212, 0.08);
+  --panel: rgba(5, 9, 14, 0.92);
+  --line: rgba(195, 171, 2, 0.4);
+  --soft-line: rgba(195, 171, 2, 0.18);
+  --bad: #ff6a55;
+  --hp: #ff6a55;
+  --en: #4fd2ff;
+  color: var(--ink);
+  font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
+  font-size: 13px;
+  user-select: none;
+}
+#rpgHud * {
+  box-sizing: border-box;
+}
+#rpgHud button {
+  font: inherit;
+  color: inherit;
+}
+#rpgHud .rpg-panel {
+  background: linear-gradient(180deg, rgba(195, 171, 2, 0.07), transparent 80px), var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+#rpgHud .rpg-h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--gold-hi);
+}
+#rpgHud .rpg-kicker {
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#rpgHud .rpg-btn {
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(60, 54, 20, 0.85), rgba(20, 18, 8, 0.9));
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#rpgHud .rpg-btn:hover {
+  border-color: var(--gold-hi);
+  color: #fff;
+}
+#rpgHud .rpg-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#rpgHud .rpg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+#rpgHud .rpg-bar {
+  height: 12px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--soft-line);
+}
+#rpgHud .rpg-bar > i {
+  display: block;
+  height: 100%;
+}
+#rpgHud .rpg-bar.hp > i {
+  background: linear-gradient(180deg, #ff8a76, #b8352a);
+}
+#rpgHud .rpg-bar.en > i {
+  background: linear-gradient(180deg, #9be7ff, #2a86b8);
+}
+#rpgHud .rpg-bar.xp > i {
+  background: linear-gradient(180deg, var(--gold-hi), #7a6410);
+}
+#rpgHud .rpg-section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--soft-line);
+  color: var(--gold-hi);
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+#rpgHud .rpg-dim {
+  color: var(--dim);
+}
+#rpgHud .rpg-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 8px;
+  background: var(--faint);
+}
+#rpgHud .rpg-item small {
+  color: var(--dim);
+  font-size: 11px;
+}
+#rpgHud .rpg-hold-label,
+#swr-hold .rpg-hold-label {
+  margin-top: -4px;
+  padding: 2px 10px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--gold-hi, #f0d64a);
+  background: var(--panel, rgba(5, 9, 14, 0.92));
+  border: 1px solid var(--line, rgba(195, 171, 2, 0.4));
+  font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
+  font-size: 11px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+/* Inventory panel, top right, toggled with I. */
+#rpgInv {
+  position: fixed;
+  right: 12px;
+  top: 12px;
+  z-index: 30;
+  width: 330px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rpgInv[hidden] {
+  display: none;
+}
+#rpgInv .rpg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--soft-line);
+}
+#rpgInv .rpg-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--gold-hi);
+}
+#rpgInv .rpg-close {
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font-size: 16px;
+  cursor: pointer;
+}
+#rpgInv .rpg-close:hover {
+  color: #fff;
+}
+/* Pickup toast, bottom center, auto-hides. */
+#rpgToast {
+  position: fixed;
+  left: 50%;
+  bottom: 9%;
+  transform: translateX(-50%);
+  z-index: 25;
+  padding: 8px 18px;
+  text-align: center;
+  pointer-events: none;
+}
+#rpgToast[hidden] {
+  display: none;
+}
+#rpgToast b {
+  color: var(--gold-hi);
+  font-weight: 400;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+/* NPC dialog card, upper center. */
+#rpgDialog {
+  position: fixed;
+  left: 50%;
+  top: 14%;
+  transform: translateX(-50%);
+  z-index: 28;
+  min-width: 300px;
+  max-width: 430px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rpgDialog[hidden] {
+  display: none;
+}
+#rpgDialog .rpg-say {
+  font-style: italic;
+  color: var(--ink);
+}
+#rpgDialog .rpg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

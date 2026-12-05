@@ -23,6 +23,20 @@ const EYE_BACK = 95; // chase camera distance behind the avatar
 const EYE_UP = 48; // chase camera height above the avatar
 const CHUNK_BUILD_PER_FRAME = 2; // mesh build budget: no hitches while walking
 
+// HITO 4 demo tuning (fixed barter prices; the HITO 5 market replaces them).
+const ORE_SELL = 25;
+const SCRAP_SELL = 15;
+const RATION_BUY = 30;
+const RATION_HEAL = 40;
+const JUMP_COST = 10;
+const SPRINT_DRAIN = 12; // energy/s while sprinting
+const ENERGY_REGEN = 8; // energy/s otherwise
+const INTERACT_REACH = 130; // world units: talk/pickup radius
+const SETTLERS = 'SETTLERS'; // demo faction for the locals
+const HOLD_TIME = 0.8; // seconds holding E/R to confirm (AC/FF-style ring)
+const DAY_LENGTH = 480; // seconds per full sky turn + sun arc (demo tuning, not vanilla)
+const SKY_YAW_RATE = (Math.PI * 2) / DAY_LENGTH; // slow dome spin, same clock as the tint arc
+
 // Reference authored maps whose environments (light rig + land skies) dress
 // generated terrain of the matching biome. Same skies the battles use.
 const REFERENCE_MAPS = {
@@ -123,14 +137,88 @@ async function buildReferenceSky(THREE, biome) {
       status.push(`domes=${[...inst.meshByName.keys()].length} meshes, skydome-shaders=${ticks.length}`);
       break;
     }
-    return done({ sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome], meshes: sky.children.length });
+    // Snapshot the authored rig: the sun arc below lerps around it.
+    // Uniform objects (not values) so the tick writes hit the GPU live.
+    const bases = {
+      sunColor: lighting.sunColor.value.clone(),
+      fillColor: lighting.fillColor.value.clone(),
+      ambient: lighting.ambient.value.clone(),
+      fogTint: lighting.fogTint.value.clone()
+    };
+    const uniforms = { sunColor: lighting.sunColor, fillColor: lighting.fillColor, ambient: lighting.ambient, fogTint: lighting.fogTint };
+    const spinners = [];
+    for (const d of sky.children) spinners.push({ node: d, base: d.quaternion.clone() });
+    return done({
+      sky,
+      ticks,
+      drawSky,
+      name: env.name || REFERENCE_MAPS[biome],
+      meshes: sky.children.length,
+      bases,
+      uniforms,
+      spinners,
+      spin: 0
+    });
   } catch (e) {
     return done({ sky: null, ticks: [], drawSky: null, name: 'none', meshes: 0, reason: e.message });
   }
 }
 
-// Scatterable layer kinds per biome (subset of the biome's layer kinds;
-// rocks read best on rock/ground, never on water/concrete pads).
+// HITO 4 demo cast: two locals to talk to plus pickup nodes to gather.
+// Positions derive from the seed, heights from the live field.
+function buildCast(THREE, scene, heightAt, queryH, seed, side) {
+  const label = (text, color = '#ffffff') => {
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 64;
+    const g = cv.getContext('2d');
+    g.font = '700 34px monospace';
+    g.textAlign = 'center';
+    g.fillStyle = 'rgba(2,8,12,0.65)';
+    g.fillRect(0, 4, 256, 56);
+    g.fillStyle = color;
+    g.fillText(text, 128, 45);
+    const tex = new THREE.CanvasTexture(cv);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.scale.set(110, 28, 1);
+    return sp;
+  };
+  const capsule = color => {
+    const geo = new THREE.CapsuleGeometry(8, 24, 4, 12);
+    geo.rotateX(Math.PI / 2);
+    return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+  };
+  const spawn = { x: side / 2, y: side / 2 };
+  const npcs = [
+    { name: 'SORA', role: 'trader', color: 0xe8a33d, dx: 70, dy: 10 },
+    { name: 'KELL', role: 'guard', color: 0x6fdc73, dx: -60, dy: 50 }
+  ].map(d => {
+    const x = Math.min(side, Math.max(0, spawn.x + d.dx));
+    const y = Math.min(side, Math.max(0, spawn.y + d.dy));
+    const mesh = capsule(d.color);
+    mesh.position.set(x, y, heightAt(queryH, x, y) + 20);
+    const tag = label(`${d.name} · ${d.role}`, '#ffd98a');
+    tag.position.set(x, y, mesh.position.z + 52);
+    scene.add(mesh, tag);
+    return { ...d, x, y, mesh, tag };
+  });
+  const pickups = [];
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2 + (seed % 10) * 0.3;
+    const rad = 200 + (i % 3) * 150;
+    const x = Math.min(side, Math.max(0, spawn.x + Math.cos(ang) * rad));
+    const y = Math.min(side, Math.max(0, spawn.y + Math.sin(ang) * rad));
+    const item = i % 3 === 2 ? 'RPG_ITEM_SCRAP' : 'RPG_ITEM_ORE';
+    const mesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(9, 0),
+      new THREE.MeshStandardMaterial({ color: item.endsWith('ORE') ? 0xc9a227 : 0x9aa3ad, roughness: 0.9, emissive: 0x221a08 })
+    );
+    mesh.position.set(x, y, heightAt(queryH, x, y) + 6);
+    scene.add(mesh);
+    pickups.push({ id: `pickup-${i}`, item, n: 1, x, y, mesh, taken: false });
+  }
+  return { npcs, pickups };
+}
 const SCATTER_KINDS = { arid: [5, 2], snow: [5, 7, 3] };
 
 /** Field generation off the main thread, sync fallback included. */
@@ -166,6 +254,8 @@ async function ensureField(seed, n, biome) {
  * buildTerrain(): a tiny proxy terrain carries every used layer so the
  * engine bakes identical uniforms/textures/slots, then its throwaway
  * geometry (and ground apron) is disposed. DDS files decode exactly once.
+ * NOTE: a modded TerrainRenderBump (per-layer effect passes) has no single
+ * material; the first pass mesh is used best-effort in that case.
  */
 async function buildSharedMaterial(buildTerrain, resetLighting, field) {
   const k = field.layers.length;
@@ -216,6 +306,25 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   if (CELL !== GEN_CELL) throw new Error('gen/terrain CELL mismatch');
   const { buildTerrain, buildWater, heightAt } = await import('../../game/terrain.js');
   const { surfaceAt, SURFACES } = await import('../../game/landsurface.js');
+  const { lighting } = await import('../../model.js');
+  const { shadowSize } = await import('../../gfx.js');
+  const { createPlayer, gainXp, damage, heal, spendEnergy, restoreEnergy, addCredits, spendCredits, summarize } = await import(
+    '../rpg-core/player.js'
+  );
+  const {
+    registerDemoGoods,
+    createInventory,
+    add,
+    remove,
+    tradeSell,
+    tradeBuy,
+    count,
+    list: invList
+  } = await import('../rpg-core/inventory.js');
+  const { createReputations, adjust, standingLabel, scoreOf } = await import('../rpg-core/reputation.js');
+  const { createDeeds } = await import('../rpg-core/properties.js');
+  const { saveRpg, loadRpg } = await import('../rpg-core/persist.js');
+  registerDemoGoods();
 
   const chunked = n > MAX_SIZE;
   const side = (n - 1) * CELL;
@@ -251,11 +360,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     terrain,
     streamStats = null;
   let disposeStream = () => {};
+  let groundMesh = null; // single-mesh path: drift its baked clouds each frame
+  let sharedMat = null; // chunked path: same, via the shared material
+  const driftOf = t => (t.clouds && t.clouds.drift) || [0, 0, 0];
 
   if (!chunked) {
     const t = makePlanetTerrain(seed, { n, biome });
     terrain = t;
     const ground = await buildTerrain(t);
+    groundMesh = ground;
     scene.add(ground);
     if (t.water && t.water.on) scene.add(await buildWater(t));
     queryH = t;
@@ -270,6 +383,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     queryS = facadeS;
 
     const { material, slot } = await buildSharedMaterial(buildTerrain, resetLighting, field);
+    sharedMat = material;
     const gridChunks = Math.floor((n - 2) / CHUNK_CELLS) + 1;
     const loaded = new Map(); // key -> {root, lod, placements}
     let queue = [];
@@ -334,6 +448,44 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   const spawn = { x: side / 2, y: side / 2 };
   const pos = { x: spawn.x, y: spawn.y, z: heightAt(queryH, spawn.x, spawn.y) };
+
+  // HITO 4 RPG state: restored from the explore slot when it matches.
+  const player = createPlayer({});
+  const bag = createInventory();
+  const reps = createReputations();
+  const deeds = createDeeds();
+  const flags = {};
+  const cast = buildCast(THREE, scene, heightAt, queryH, seed, side);
+  const merchantStock = { RPG_ITEM_RATION: 8 };
+
+  const persistNow = () =>
+    saveRpg('explore', {
+      seed,
+      biome,
+      player: summarize(player),
+      inventory: { items: { ...bag.items } },
+      reputations: { ...reps },
+      properties: deeds.map(d => ({ ...d })),
+      collected: cast.pickups.filter(p => p.taken).map(p => p.id),
+      flags: { ...flags }
+    });
+  const restoreSave = () => {
+    const r = loadRpg('explore');
+    if (!r.ok || r.state.seed !== seed || r.state.biome !== biome) return false;
+    Object.assign(player, r.state.player);
+    bag.items = { ...(r.state.inventory?.items || {}) };
+    Object.assign(reps, r.state.reputations || {});
+    Object.assign(flags, r.state.flags || {});
+    const gone = new Set(r.state.collected || []);
+    for (const p of cast.pickups) {
+      if (!gone.has(p.id)) continue;
+      p.taken = true;
+      scene.remove(p.mesh);
+    }
+    return true;
+  };
+  const restored = restoreSave();
+
   let vy = 0; // vertical velocity
   let yaw = Math.PI / 4,
     pitch = 0.32;
@@ -342,8 +494,19 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     if (e.code === 'Space') e.preventDefault();
     down ? keys.add(e.code) : keys.delete(e.code);
   };
-  const kd = e => onKey(true, e),
-    ku = e => onKey(false, e);
+  const kd = e => {
+    onKey(true, e);
+    if (e.repeat) return;
+    if (e.code === 'Escape') {
+      if (invOpen) closeInv();
+      else closeDialog();
+    } else if (e.code === 'KeyI' && !e.repeat) {
+      if (talkingTo) closeDialog();
+      if (invOpen) closeInv();
+      else openInv();
+    }
+  };
+  const ku = e => onKey(false, e);
   addEventListener('keydown', kd);
   addEventListener('keyup', ku);
   const onMouse = e => {
@@ -364,12 +527,297 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   container.appendChild(hud);
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
+  hud.querySelector('.hint').textContent =
+    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory';
+
+  // Hold-to-confirm ring (AC/FF style): keep the key down, the circle
+  // closes, the action fires. Anchored above the avatar in world space.
+  const RING_C = 2 * Math.PI * 30;
+  const ring = document.createElement('div');
+  ring.id = 'swr-hold';
+  ring.style.cssText = 'position:fixed;left:0;top:0;transform:translate(-50%,-50%);z-index:15;pointer-events:none;display:none';
+  ring.innerHTML =
+    `<svg width="84" height="84" viewBox="0 0 84 84">` +
+    `<circle cx="42" cy="42" r="30" fill="rgba(2,8,12,0.55)" stroke="#4fd2ff33" stroke-width="6"/>` +
+    `<circle data-ring="bar" cx="42" cy="42" r="30" fill="none" stroke="#f0d64a" stroke-width="6" stroke-linecap="round" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}" transform="rotate(-90 42 42)"/>` +
+    `<text data-ring="key" x="42" y="52" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="26" fill="#fdf8d4">E</text>` +
+    `</svg>` +
+    `<div class="rpg-hold-label" data-ring="label">E</div>`;
+  container.appendChild(ring);
+  const ringBar = ring.querySelector('[data-ring="bar"]');
+  const ringKey = ring.querySelector('[data-ring="key"]');
+  const ringLabel = ring.querySelector('[data-ring="label"]');
+  const ringPos = new THREE.Vector3();
+  let holdKey = null;
+  let holdT = 0;
+  let holdArmed = true;
+
+  // HITO 4 interaction: nearest NPC/pickup in reach, hold E to act.
+  // World feedback goes to the toast; the debug readout stays clean.
+  const rpgHud = document.createElement('div');
+  rpgHud.id = 'rpgHud';
+  container.appendChild(rpgHud);
+  const toastEl = document.createElement('div');
+  toastEl.id = 'rpgToast';
+  toastEl.className = 'rpg-panel';
+  toastEl.setAttribute('hidden', '');
+  rpgHud.appendChild(toastEl);
+  let toastTimer = 0;
+  const toast = html => {
+    toastEl.innerHTML = html;
+    toastEl.removeAttribute('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.setAttribute('hidden', ''), 2600);
+  };
+  const say = m => toast(`<span>${m}</span>`);
+  const dialog = document.createElement('div');
+  dialog.id = 'rpgDialog';
+  dialog.className = 'rpg-panel';
+  dialog.setAttribute('hidden', '');
+  rpgHud.appendChild(dialog);
+  let talkingTo = null;
+  let invOpen = false;
+
+  // Inventory panel (top right, toggled with I): full character sheet.
+  const invEl = document.createElement('div');
+  invEl.id = 'rpgInv';
+  invEl.className = 'rpg-panel';
+  invEl.setAttribute('hidden', '');
+  rpgHud.appendChild(invEl);
+  const bar = (cls, frac) => `<div class="rpg-bar ${cls}"><i style="width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%"></i></div>`;
+  const renderInv = () => {
+    const s = summarize(player);
+    const goods = invList(bag);
+    invEl.innerHTML =
+      `<div class="rpg-head"><h2>${s.name}</h2><span class="rpg-kicker">level ${s.level}</span><button class="rpg-close" data-a="close">×</button></div>` +
+      `<div><div class="rpg-row"><span class="rpg-kicker">HP ${s.health}/${s.maxHealth}</span></div>${bar('hp', s.health / s.maxHealth)}</div>` +
+      `<div><div class="rpg-row"><span class="rpg-kicker">EN ${Math.round(s.energy)}/${s.maxEnergy}</span></div>${bar('en', s.energy / s.maxEnergy)}</div>` +
+      `<div><div class="rpg-row"><span class="rpg-kicker">XP ${s.xp}/${s.xpNext ?? '—'}</span></div>${bar('xp', s.xpNext ? s.xp / s.xpNext : 1)}</div>` +
+      `<div class="rpg-row"><span>Credits</span><b>${s.credits}</b></div>` +
+      `<div class="rpg-row"><span>Settlers</span><span>${standingLabel(scoreOf(reps, SETTLERS))} (${scoreOf(reps, SETTLERS)})</span></div>` +
+      `<div class="rpg-section">Inventory</div>` +
+      (goods.length
+        ? goods
+            .map(
+              g =>
+                `<div class="rpg-item"><span>${g.label} <small>×${g.qty} · ${g.price}c</small></span><span></span>` +
+                (g.type === 'RPG_ITEM_RATION' ? `<button class="rpg-btn" data-a="eat">Eat</button>` : `<span></span>`) +
+                `</div>`
+            )
+            .join('')
+        : `<div class="rpg-dim">Empty — gather ore and scrap out there.</div>`) +
+      `<div class="rpg-section">Ships &amp; installations (${deeds.length})</div>` +
+      (deeds.length
+        ? deeds.map(d => `<div class="rpg-row"><span>${d.type}</span><small class="rpg-dim">${d.kind}</small></div>`).join('')
+        : `<div class="rpg-dim">None yet.</div>`);
+    invEl.querySelector('[data-a="close"]').addEventListener('click', closeInv);
+    invEl.querySelectorAll('[data-a="eat"]').forEach(b =>
+      b.addEventListener('click', () => {
+        useRation();
+        renderInv();
+      })
+    );
+  };
+  const openInv = () => {
+    invOpen = true;
+    invEl.removeAttribute('hidden');
+    renderInv();
+    if (document.exitPointerLock) document.exitPointerLock();
+  };
+  const closeInv = () => {
+    invOpen = false;
+    invEl.setAttribute('hidden', '');
+  };
+
+  const findTarget = () => {
+    let best = null,
+      bestD = INTERACT_REACH;
+    for (const npc of cast.npcs) {
+      const d = Math.hypot(npc.x - pos.x, npc.y - pos.y);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'npc', ref: npc };
+      }
+    }
+    for (const p of cast.pickups) {
+      if (p.taken) continue;
+      const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'pickup', ref: p };
+      }
+    }
+    return best;
+  };
+
+  const closeDialog = () => {
+    talkingTo = null;
+    dialog.setAttribute('hidden', '');
+  };
+
+  const renderDialog = npc => {
+    const rep = scoreOf(reps, SETTLERS);
+    let body =
+      `<div class="rpg-h2">${npc.name} <span class="rpg-kicker">${npc.role} · settlers ${standingLabel(rep)} (${rep})</span></div>` +
+      `<div class="rpg-row"><span>Credits</span><b>${player.credits}</b></div>` +
+      `<div class="rpg-row"><span>Ore ×${count(bag, 'RPG_ITEM_ORE')} · Scrap ×${count(bag, 'RPG_ITEM_SCRAP')} · Rations ×${count(bag, 'RPG_ITEM_RATION')}</span></div>`;
+    if (npc.role === 'trader') {
+      body += `<div class="rpg-say">"Salvage in, supplies out. Prices on the board."</div>`;
+      body += `<div class="rpg-actions"><button class="rpg-btn" data-a="sell-ore">Sell ore +${ORE_SELL}</button><button class="rpg-btn" data-a="sell-scrap">Sell scrap +${SCRAP_SELL}</button><button class="rpg-btn" data-a="buy-ration">Buy ration -${RATION_BUY} (${merchantStock.RPG_ITEM_RATION})</button></div>`;
+    } else {
+      body += `<div class="rpg-say">"Storm's coming. Stick to the flats, off-worlder."</div>`;
+      body += `<div class="rpg-actions"><button class="rpg-btn" data-a="greet">Ask about the area</button></div>`;
+    }
+    body += `<div class="rpg-actions"><button class="rpg-btn" data-a="bye">Leave [Esc]</button></div>`;
+    dialog.innerHTML = body;
+    dialog.querySelectorAll('button').forEach(b =>
+      b.addEventListener('click', () => {
+        const a = b.dataset.a;
+        if (a === 'bye') return closeDialog();
+        if (a === 'sell-ore' || a === 'sell-scrap') {
+          const type = a === 'sell-ore' ? 'RPG_ITEM_ORE' : 'RPG_ITEM_SCRAP';
+          const price = a === 'sell-ore' ? ORE_SELL : SCRAP_SELL;
+          const r = tradeSell(player, bag, addCredits, type, 1, price);
+          if (!r.ok) return say('nothing to sell');
+          gainXp(player, 5);
+          adjust(reps, SETTLERS, 1);
+          say(`sold for ${r.total}c`);
+          persistNow();
+          return renderDialog(npc);
+        }
+        if (a === 'buy-ration') {
+          const r = tradeBuy(player, bag, spendCredits, merchantStock, 'RPG_ITEM_RATION', 1, RATION_BUY);
+          if (!r.ok) return say(r.reason);
+          say('ration stowed (R to eat)');
+          persistNow();
+          return renderDialog(npc);
+        }
+        if (a === 'greet') {
+          if (!flags.metGuard) {
+            flags.metGuard = true;
+            adjust(reps, SETTLERS, 5);
+            gainXp(player, 10);
+            say('the guard nods at you');
+            persistNow();
+          } else say('the guard is watching the storm');
+          return renderDialog(npc);
+        }
+      })
+    );
+  };
+
+  const openDialog = npc => {
+    talkingTo = npc;
+    closeInv();
+    dialog.removeAttribute('hidden');
+    renderDialog(npc);
+    if (document.exitPointerLock) document.exitPointerLock();
+  };
+
+  const labelOf = item =>
+    item === 'RPG_ITEM_ORE' ? 'Raw ore' : item === 'RPG_ITEM_SCRAP' ? 'Salvage scrap' : item === 'RPG_ITEM_RATION' ? 'Field ration' : item;
+  const collectPickup = p => {
+    p.taken = true;
+    scene.remove(p.mesh);
+    add(bag, p.item, p.n);
+    const gained = gainXp(player, 5);
+    toast(
+      `<b>Picked up</b><br>${labelOf(p.item)} ×${p.n}<br><span class="rpg-dim">+5 XP${gained ? ` · LEVEL ${player.level}!` : ''} — saved</span>`
+    );
+    persistNow();
+    if (invOpen) renderInv();
+  };
+
+  const useRation = () => {
+    if (!remove(bag, 'RPG_ITEM_RATION', 1)) return say('no rations (buy from SORA)');
+    heal(player, RATION_HEAL);
+    say(`ate a ration (+${RATION_HEAL} HP)`);
+    persistNow();
+    if (invOpen) renderInv();
+  };
+
+  if (restored) say('save loaded — welcome back');
 
   let frames = 0,
     fpsAt = performance.now(),
     fps = 0;
   let last = performance.now();
   let dead = false;
+
+  // Real-time sun shadows, simplified battle pass: the chunk material is the
+  // engine terrain shader, so it already samples lighting.shadowMap. What
+  // battles do in castShadows() (depth twins, async compiles) is overkill
+  // for this small scene: one overrideMaterial depth render every 2nd frame
+  // into the same uniforms is enough. Sky domes and name tags never cast.
+  const SHADOW_HALF = 450;
+  let shadowPass = null;
+  const ensureShadowPass = () => {
+    const size = shadowSize() || 1024;
+    if (shadowPass && shadowPass.size === size) return shadowPass;
+    if (shadowPass) {
+      shadowPass.target.depthTexture.dispose();
+      shadowPass.target.dispose();
+    }
+    const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true });
+    target.depthTexture = new THREE.DepthTexture(size, size);
+    target.depthTexture.type = THREE.UnsignedIntType;
+    target.depthTexture.compareFunction = THREE.LessEqualCompare;
+    target.depthTexture.magFilter = target.depthTexture.minFilter = THREE.LinearFilter;
+    return (shadowPass = {
+      target,
+      size,
+      frame: 0,
+      camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2),
+      depthMat: new THREE.MeshDepthMaterial(),
+      bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+    });
+  };
+  const renderShadowMap = () => {
+    const S = ensureShadowPass();
+    if (S.frame++ % 2 !== 0) return; // every 2nd frame, like the battles
+    const dir = lighting.sunDir.value;
+    const half = SHADOW_HALF,
+      far = half * 3;
+    const dz = Math.max(0.3, dir.z),
+      k = 1 / Math.hypot(dir.x, dir.y, dz);
+    const gz = heightAt(queryH, pos.x, pos.y);
+    const cam = S.camera;
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.near = 1;
+    cam.far = far * 2;
+    cam.position.set(pos.x + dir.x * k * far, pos.y + dir.y * k * far, gz + dz * k * far);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(pos.x, pos.y, gz);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    const hidden = [];
+    if (skyState && skyState.sky)
+      for (const d of skyState.sky.children) {
+        hidden.push([d, d.visible]);
+        d.visible = false;
+      }
+    for (const npc of cast.npcs) {
+      hidden.push([npc.tag, npc.tag.visible]);
+      npc.tag.visible = false;
+    }
+    const prevOverride = scene.overrideMaterial;
+    scene.overrideMaterial = S.depthMat;
+    const prevTarget = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(S.target);
+      renderer.clear();
+      renderer.render(scene, cam);
+      renderer.setRenderTarget(prevTarget);
+    } finally {
+      scene.overrideMaterial = prevOverride;
+      for (const [o, v] of hidden) o.visible = v;
+    }
+    lighting.shadowMatrix.value.copy(S.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+    lighting.shadowMap.value = S.target.depthTexture;
+    lighting.shadowTexel.value = 1 / S.size;
+    lighting.shadowOn.value = 1;
+  };
 
   const tick = now => {
     if (dead) return;
@@ -386,14 +834,18 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     // Camera-relative planar movement (same convention as shooter.js pilotStep).
     const fwd = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK;
+    const wantSprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const moving = fwd !== 0 || strafe !== 0;
+    const sprinting = wantSprint && moving && spendEnergy(player, SPRINT_DRAIN * dt);
+    if (!sprinting) restoreEnergy(player, ENERGY_REGEN * dt);
+    const speed = sprinting ? RUN : WALK;
     const moved = stepPlane(pos.x, pos.y, yaw, fwd, strafe, speed, dt);
     pos.x = Math.min(side, Math.max(0, moved.x));
     pos.y = Math.min(side, Math.max(0, moved.y));
 
     // Gravity + ground clamp via the same query the battles use.
     const groundZ = heightAt(queryH, pos.x, pos.y);
-    if (keys.has('Space') && pos.z <= groundZ + 0.5) vy = JUMP_VEL;
+    if (keys.has('Space') && pos.z <= groundZ + 0.5 && spendEnergy(player, JUMP_COST)) vy = JUMP_VEL;
     vy -= GRAVITY * dt;
     pos.z = Math.max(groundZ, pos.z + vy * dt);
     if (pos.z === groundZ) vy = 0;
@@ -403,6 +855,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
     camera.position.set(pos.x - Math.cos(yaw) * EYE_BACK, pos.y - Math.sin(yaw) * EYE_BACK, pos.z + EYE_UP + Math.sin(pitch) * EYE_BACK);
     camera.lookAt(pos.x, pos.y, pos.z + 24);
+    camera.updateMatrixWorld(); // keep matrixWorldInverse fresh for the ring projection below
+    renderShadowMap();
 
     if (streamStats) {
       const { cx, cy } = chunkOf(pos.x, pos.y);
@@ -423,7 +877,67 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     }
 
     const s = surfaceAt(queryS, pos.x, pos.y);
-    hudLine.textContent = `x=${Math.round(pos.x)} y=${Math.round(pos.y)} z=${Math.round(pos.z)} surface=${SURFACES[s] ?? s} fps=${fps}`;
+    const target = talkingTo ? null : findTarget();
+    // Hold-to-confirm: E acts on the target, R eats a ration. The ring
+    // fills over HOLD_TIME; releasing early (or walking away) cancels.
+    const eDown = keys.has('KeyE');
+    const rDown = keys.has('KeyR');
+    const want = !talkingTo && eDown && target ? 'E' : !talkingTo && rDown && count(bag, 'RPG_ITEM_RATION') > 0 ? 'R' : null;
+    if (want && holdArmed) {
+      if (holdKey !== want) {
+        holdKey = want;
+        holdT = 0;
+      } else holdT += dt;
+      if (holdT >= HOLD_TIME) {
+        holdArmed = false; // require release before the next charge
+        if (want === 'E') {
+          if (target.kind === 'npc') openDialog(target.ref);
+          else collectPickup(target.ref);
+        } else useRation();
+      }
+    } else {
+      holdT = 0;
+      holdKey = want;
+      if (!eDown && !rDown) holdArmed = true;
+    }
+    const ringLetter = want || (target ? 'E' : null);
+    if (!talkingTo && ringLetter) {
+      // Anchor the ring above the avatar's head in screen space. The anchor
+      // sits just over head height: any higher falls outside the frame at
+      // chase-camera distance (verified: +96 lands at NDC y=1.21, offscreen).
+      // Clamp as a safety net so the ring can never leave the viewport.
+      ringPos.set(pos.x, pos.y, pos.z + 64).project(camera);
+      if (ringPos.z < 1) {
+        const nx = Math.max(-0.95, Math.min(0.95, ringPos.x));
+        const ny = Math.max(-0.95, Math.min(0.95, ringPos.y));
+        ring.style.display = 'block';
+        ring.style.left = `${(nx * 0.5 + 0.5) * innerWidth}px`;
+        ring.style.top = `${(-ny * 0.5 + 0.5) * innerHeight}px`;
+        ringKey.textContent = ringLetter;
+        ringLabel.textContent = target
+          ? target.kind === 'npc'
+            ? `talk to ${target.ref.name}`
+            : 'pick up'
+          : want === 'R'
+            ? 'eat ration'
+            : '';
+        ringBar.style.strokeDashoffset = RING_C * (1 - Math.min(1, holdKey === ringLetter ? holdT / HOLD_TIME : 0));
+      } else ring.style.display = 'none';
+    } else ring.style.display = 'none';
+    // Dev readout: which branch hides the ring (target? projection?).
+    ring.dataset.dbg = `tgt=${target ? target.kind + ':' + (target.ref.name || target.ref.id) : '-'} z=${ringPos.z.toFixed(2)} disp=${ring.style.display}`;
+    const prompt = talkingTo
+      ? ' [Esc] leave'
+      : target
+        ? target.kind === 'npc'
+          ? ` hold [E] talk to ${target.ref.name}`
+          : ' hold [E] pick up'
+        : '';
+    hudLine.textContent =
+      `x=${Math.round(pos.x)} y=${Math.round(pos.y)} z=${Math.round(pos.z)} surface=${SURFACES[s] ?? s} fps=${fps}` +
+      ` hp=${Math.round(player.health)} en=${Math.round(player.energy)} cr=${player.credits} L${player.level}` +
+      prompt +
+      ` [${ring.dataset.dbg}]`;
     if (streamStats) {
       let l0 = 0,
         instances = 0;
@@ -436,10 +950,34 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       hudStream.innerHTML = `<br>chunks=${streamStats.loaded.size} (L0=${l0}) tris=${tris} inst=${instances}${mem !== null ? ` mem=${mem}MB` : ''}<br>`;
     }
 
+    // Engine cloud drift (baked terrain clouds move with the map wind).
+    if (groundMesh && groundMesh.userData.tick) groundMesh.userData.tick(dt);
+    if (sharedMat && terrain && terrain.clouds) {
+      const drift = driftOf(terrain);
+      sharedMat.uniforms.cloudAt.value.x += drift[0] * dt;
+      sharedMat.uniforms.cloudAt.value.y += drift[1] * dt;
+    }
     // Authored skydome first (domes track the eye), then the world.
     renderer.clear();
     if (skyState && skyState.sky) {
       for (const f of skyState.ticks) f(dt);
+      // Slow dome turn + gentle sun arc on the same clock: clouds visibly
+      // drift while light breathes between noon and golden hour. Never full
+      // night: the baked skydome textures hold daylight (engine limit).
+      if (skyState.spinners && skyState.uniforms && skyState.bases) {
+        skyState.spin = (skyState.spin + dt * SKY_YAW_RATE) % (Math.PI * 2);
+        const k = 0.5 + 0.5 * Math.sin(skyState.spin);
+        const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), skyState.spin * 0.25);
+        for (const s of skyState.spinners) s.node.quaternion.copy(yaw).multiply(s.base);
+        const U = skyState.uniforms,
+          B = skyState.bases,
+          f = 0.72 + 0.28 * k;
+        U.sunColor.value.copy(B.sunColor).multiplyScalar(f);
+        U.sunColor.value.r = Math.min(2, U.sunColor.value.r + (1 - k) * 0.25 * B.sunColor.r);
+        U.fillColor.value.copy(B.fillColor).multiplyScalar(0.8 + 0.2 * k);
+        U.ambient.value.copy(B.ambient).multiplyScalar(0.85 + 0.15 * k);
+        U.fogTint.value.copy(B.fogTint).multiplyScalar(0.85 + 0.15 * k);
+      }
       for (const d of skyState.sky.children) d.position.setFromMatrixPosition(camera.matrixWorld);
       skyState.drawSky(renderer, skyState.sky, camera);
       renderer.clearDepth();
@@ -455,12 +993,26 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     },
     dispose() {
       dead = true;
+      closeDialog();
+      closeInv();
       removeEventListener('resize', onResize);
       removeEventListener('keydown', kd);
       removeEventListener('keyup', ku);
       removeEventListener('mousemove', onMouse);
       renderer.domElement.removeEventListener('click', onClick);
       hud.remove();
+      dialog.remove();
+      ring.remove();
+      invEl.remove();
+      toastEl.remove();
+      rpgHud.remove();
+      clearTimeout(toastTimer);
+      lighting.shadowOn.value = 0;
+      if (shadowPass) {
+        shadowPass.target.depthTexture.dispose();
+        shadowPass.target.dispose();
+        shadowPass = null;
+      }
       disposeStream();
       if (skyState)
         skyState.sky.traverse(o => {

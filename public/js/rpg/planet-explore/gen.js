@@ -132,6 +132,7 @@ const BIOMES = {
       ripples: []
     },
     relief: { baseFreq: 0.016, baseAmp: 46, detailFreq: 0.09, detailAmp: 9 },
+    clouds: { texture: 'W_Clouds00.tga', tile: 1000, drift: [3, 1, 0] }, // arid haze drift (terrain-shader cloud layer)
     layers: [
       layer('W_Sand_Smth00.tga', 'W_Sand_Smth00_B.tga', KIND.DIRT), // 0 smooth sand (base)
       layer('W_Sand00.tga', 'W_Sand00_B.tga', KIND.DIRT), // 1 sand
@@ -170,6 +171,7 @@ const BIOMES = {
       ripples: []
     },
     relief: { baseFreq: 0.014, baseAmp: 90, detailFreq: 0.07, detailAmp: 14, peakAmp: 120 },
+    clouds: { texture: 'W_Clouds00.tga', tile: 1000, drift: [6, 3, 0] }, // snow storm drift (terrain-shader cloud layer)
     layers: [
       layer(
         'W_Snow_Sm.tga',
@@ -339,7 +341,7 @@ export function generateField(seed, n, biome = 'arid') {
     step,
     layers: B.layers,
     water: B.water,
-    clouds: { texture: 'W_Clouds00.tga', tile: 1000 },
+    clouds: B.clouds,
     passability
   };
 }

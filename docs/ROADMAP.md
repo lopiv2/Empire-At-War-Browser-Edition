@@ -63,7 +63,12 @@ Objetivo: mundos grandes sin malla gigante.
 - Tests perf: FPS + memoria (usar `perfsampler.js`, F2), budget instancing.
 - Demo: caminar 2 km sin tirones ni OOM.
 
-## HITO 4 — RPG Core (personaje, inventario, reputación, NPC)
+## HITO 4 — RPG Core (personaje, inventario, reputación)
+
+> Status 2026-12-06: implemented, awaiting in-browser verification
+> (`public/js/rpg/rpg-core/player|inventory|reputation|properties|persist.js`,
+> explore wiring in `world.js`: NPC cast, E-interact dialog, manual barter,
+> pickups, localStorage saves, energy/stamina loop; `tools/test-rpg-hito4.mjs`).
 
 Objetivo: avatar persistente que interactúa.
 
