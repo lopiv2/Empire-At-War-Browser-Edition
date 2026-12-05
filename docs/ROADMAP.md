@@ -80,6 +80,10 @@ Objetivo: avatar persistente que interactúa.
 
 ## HITO 5 — Economía dinámica (mercancías, producción, mercado)
 
+> Status 2026-12-06: implemented and user-verified in browser
+> (`public/js/rpg/economy/goods|market|simulation.js`, trader wired to the
+> living market in `world.js`, `tools/test-rpg-hito5.mjs`).
+
 Objetivo: precios vivos sobre la economía fiscal existente.
 
 - `economy/goods.js` (tabla `RPG_GOODS`: mineral, gas, componentes, alimentos, combustible, tecnología, armas...), `economy/station.js` (productores/consumidores como `groundStructures` extendidas), `economy/market.js` (`precio = f(oferta,demanda,distancia,conflicto,bloqueo)`).

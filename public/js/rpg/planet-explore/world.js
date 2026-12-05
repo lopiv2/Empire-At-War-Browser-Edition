@@ -24,9 +24,6 @@ const EYE_UP = 48; // chase camera height above the avatar
 const CHUNK_BUILD_PER_FRAME = 2; // mesh build budget: no hitches while walking
 
 // HITO 4 demo tuning (fixed barter prices; the HITO 5 market replaces them).
-const ORE_SELL = 25;
-const SCRAP_SELL = 15;
-const RATION_BUY = 30;
 const RATION_HEAL = 40;
 const JUMP_COST = 10;
 const SPRINT_DRAIN = 12; // energy/s while sprinting
@@ -311,20 +308,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const { createPlayer, gainXp, damage, heal, spendEnergy, restoreEnergy, addCredits, spendCredits, summarize } = await import(
     '../rpg-core/player.js'
   );
-  const {
-    registerDemoGoods,
-    createInventory,
-    add,
-    remove,
-    tradeSell,
-    tradeBuy,
-    count,
-    list: invList
-  } = await import('../rpg-core/inventory.js');
+  const { registerDemoGoods, createInventory, add, remove, count, list: invList } = await import('../rpg-core/inventory.js');
   const { createReputations, adjust, standingLabel, scoreOf } = await import('../rpg-core/reputation.js');
   const { createDeeds } = await import('../rpg-core/properties.js');
   const { saveRpg, loadRpg } = await import('../rpg-core/persist.js');
+  const { registerEconomyGoods, basePrice } = await import('../economy/goods.js');
+  const { unitPrice, marketBuy, marketSell, stockOf } = await import('../economy/market.js');
+  const { createSim, tickSim, summarizeSim, restoreSim } = await import('../economy/simulation.js');
   registerDemoGoods();
+  registerEconomyGoods();
 
   const chunked = n > MAX_SIZE;
   const side = (n - 1) * CELL;
@@ -456,7 +448,12 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const deeds = createDeeds();
   const flags = {};
   const cast = buildCast(THREE, scene, heightAt, queryH, seed, side);
-  const merchantStock = { RPG_ITEM_RATION: 8 };
+  // HITO 5 living market: SORA's Post is a real station in the sim, so its
+  // prices move with production, trade and the player's own deals.
+  let sim = createSim(seed);
+  const postMarket = () => sim.stations.find(s => s.id === 'post').market;
+  const SIM_DAY_SECONDS = 20;
+  let simClock = 0;
 
   const persistNow = () =>
     saveRpg('explore', {
@@ -467,7 +464,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       reputations: { ...reps },
       properties: deeds.map(d => ({ ...d })),
       collected: cast.pickups.filter(p => p.taken).map(p => p.id),
-      flags: { ...flags }
+      flags: { ...flags },
+      sim: summarizeSim(sim)
     });
   const restoreSave = () => {
     const r = loadRpg('explore');
@@ -476,6 +474,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     bag.items = { ...(r.state.inventory?.items || {}) };
     Object.assign(reps, r.state.reputations || {});
     Object.assign(flags, r.state.flags || {});
+    if (r.state.sim) sim = restoreSim(r.state.sim);
     const gone = new Set(r.state.collected || []);
     for (const p of cast.pickups) {
       if (!gone.has(p.id)) continue;
@@ -598,12 +597,14 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       `<div class="rpg-section">Inventory</div>` +
       (goods.length
         ? goods
-            .map(
-              g =>
-                `<div class="rpg-item"><span>${g.label} <small>×${g.qty} · ${g.price}c</small></span><span></span>` +
+            .map(g => {
+              const live = unitPrice(postMarket(), g.type, basePrice(g.type.replace(/^RPG_ITEM_/, '')));
+              return (
+                `<div class="rpg-item"><span>${g.label} <small>×${g.qty} · ${live}c</small></span><span></span>` +
                 (g.type === 'RPG_ITEM_RATION' ? `<button class="rpg-btn" data-a="eat">Eat</button>` : `<span></span>`) +
                 `</div>`
-            )
+              );
+            })
             .join('')
         : `<div class="rpg-dim">Empty — gather ore and scrap out there.</div>`) +
       `<div class="rpg-section">Ships &amp; installations (${deeds.length})</div>` +
@@ -662,8 +663,10 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       `<div class="rpg-row"><span>Credits</span><b>${player.credits}</b></div>` +
       `<div class="rpg-row"><span>Ore ×${count(bag, 'RPG_ITEM_ORE')} · Scrap ×${count(bag, 'RPG_ITEM_SCRAP')} · Rations ×${count(bag, 'RPG_ITEM_RATION')}</span></div>`;
     if (npc.role === 'trader') {
+      const market = postMarket();
+      const ask = g => unitPrice(market, g, basePrice(g)).toFixed(0);
       body += `<div class="rpg-say">"Salvage in, supplies out. Prices on the board."</div>`;
-      body += `<div class="rpg-actions"><button class="rpg-btn" data-a="sell-ore">Sell ore +${ORE_SELL}</button><button class="rpg-btn" data-a="sell-scrap">Sell scrap +${SCRAP_SELL}</button><button class="rpg-btn" data-a="buy-ration">Buy ration -${RATION_BUY} (${merchantStock.RPG_ITEM_RATION})</button></div>`;
+      body += `<div class="rpg-actions"><button class="rpg-btn" data-a="sell-ore">Sell ore +${ask('ORE')}</button><button class="rpg-btn" data-a="sell-scrap">Sell scrap +${ask('SCRAP')}</button><button class="rpg-btn" data-a="buy-ration">Buy ration -${ask('RATION')} (${stockOf(market, 'RPG_ITEM_RATION')})</button></div>`;
     } else {
       body += `<div class="rpg-say">"Storm's coming. Stick to the flats, off-worlder."</div>`;
       body += `<div class="rpg-actions"><button class="rpg-btn" data-a="greet">Ask about the area</button></div>`;
@@ -674,23 +677,26 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       b.addEventListener('click', () => {
         const a = b.dataset.a;
         if (a === 'bye') return closeDialog();
-        if (a === 'sell-ore' || a === 'sell-scrap') {
-          const type = a === 'sell-ore' ? 'RPG_ITEM_ORE' : 'RPG_ITEM_SCRAP';
-          const price = a === 'sell-ore' ? ORE_SELL : SCRAP_SELL;
-          const r = tradeSell(player, bag, addCredits, type, 1, price);
-          if (!r.ok) return say('nothing to sell');
-          gainXp(player, 5);
-          adjust(reps, SETTLERS, 1);
-          say(`sold for ${r.total}c`);
-          persistNow();
-          return renderDialog(npc);
-        }
-        if (a === 'buy-ration') {
-          const r = tradeBuy(player, bag, spendCredits, merchantStock, 'RPG_ITEM_RATION', 1, RATION_BUY);
-          if (!r.ok) return say(r.reason);
-          say('ration stowed (R to eat)');
-          persistNow();
-          return renderDialog(npc);
+        try {
+          if (a === 'sell-ore' || a === 'sell-scrap') {
+            const type = a === 'sell-ore' ? 'RPG_ITEM_ORE' : 'RPG_ITEM_SCRAP';
+            const r = marketSell(postMarket(), bag, player, addCredits, type, 1, basePrice(type));
+            if (!r.ok) return say('nothing to sell');
+            gainXp(player, 5);
+            adjust(reps, SETTLERS, 1);
+            say(`sold for ${r.total}c`);
+            persistNow();
+            return renderDialog(npc);
+          }
+          if (a === 'buy-ration') {
+            const r = marketBuy(postMarket(), bag, player, spendCredits, 'RPG_ITEM_RATION', 1, basePrice('RPG_ITEM_RATION'));
+            if (!r.ok) return say(r.reason);
+            say('ration stowed (R to eat)');
+            persistNow();
+            return renderDialog(npc);
+          }
+        } catch (e) {
+          return say(`trade failed: ${e.message}`);
         }
         if (a === 'greet') {
           if (!flags.metGuard) {
@@ -874,6 +880,17 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         if (streamStats.loaded.has(keyOf(spec.cx, spec.cy, spec.lod))) continue;
         streamStats.buildOne(spec);
       }
+    }
+
+    // HITO 5 living market: the sim breathes in real time (a day per while),
+    // so shelves refill, prices drift and traders reroute while you walk.
+    simClock += dt;
+    if (simClock >= SIM_DAY_SECONDS) {
+      simClock = 0;
+      tickSim(sim, 1);
+      persistNow();
+      if (talkingTo) renderDialog(talkingTo);
+      if (invOpen) renderInv();
     }
 
     const s = surfaceAt(queryS, pos.x, pos.y);
