@@ -94,6 +94,13 @@ Objetivo: precios vivos sobre la economía fiscal existente.
 
 ## HITO 6 — Simulación galáctica persistente
 
+> Status 2026-12-06: implemented, awaiting in-browser verification
+> (`public/js/rpg/galaxy-sim/data|model|sim.js`, viewer at `rpg.html?galaxy=SEED`,
+> generic save slots in `persist.js`, `tools/test-rpg-hito6.mjs`).
+> Scope note: autonomous sim over the real planet map with abstract fleets
+> (all-AI directors); player integration lands in HITO 8. HITO 5 economy
+> stays standalone for now (shared-goods coupling is HITO 8 work).
+
 Objetivo: galaxia que vive sola.
 
 - `galaxy-sim/director.js`: tick estratégico (minutos juego) que usa `galacticai.js` + `galacticproduction.js` + `economy` para decidir: defender/invadir/aliar/guerra/tratar/replegar ante piratería.

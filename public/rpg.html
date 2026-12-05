@@ -71,8 +71,10 @@
       <a href="rpg.html?planet=7&biome=snow">G · Walk snow 7</a>
       <a href="rpg.html?planet=7&biome=arid&n=512">H · Stream arid 7</a>
       <a href="rpg.html?planet=7&biome=snow&n=512">I · Stream snow 7</a>
+      <a href="rpg.html?galaxy=1">J · Galaxy sim</a>
     </div>
     <pre id="out">loading…</pre>
+    <div id="rpgHud"></div>
     <script type="module">
       import { isRpgEnabled, RPG_PREFIX } from './js/rpg/flags.js';
       import { registerRpgType, listRpgTypes, clearRpgTypes } from './js/rpg/registry.js';
@@ -82,7 +84,74 @@
       import { describeSaveSupport } from './js/rpg/save-adapter.js';
 
       const q = new URLSearchParams(location.search);
-      if (q.has('planet')) {
+      if (q.has('galaxy')) {
+        // Galaxy view: autonomous persistent sim over the real planet map.
+        document.querySelector('h1').textContent = '◆ SWR RPG · HITO 6 — living galaxy';
+        document.getElementById('out').remove();
+        const root = document.getElementById('rpgHud');
+        root.innerHTML = `<div class="rpg-panel" style="padding:12px 16px;max-width:900px" id="galaxyPanel"><div class="rpg-h2">loading galaxy…</div></div>`;
+        const panel = document.getElementById('galaxyPanel');
+        try {
+          const [{ loadGalaxyData }, { createGalaxy, relationOf }, { tickGalaxy, summarizeGalaxy, restoreGalaxy }, { saveSlot, loadSlot }] =
+            await Promise.all([
+              import('./js/rpg/galaxy-sim/data.js'),
+              import('./js/rpg/galaxy-sim/model.js'),
+              import('./js/rpg/galaxy-sim/sim.js'),
+              import('./js/rpg/rpg-core/persist.js')
+            ]);
+          const seed = parseInt(q.get('galaxy') || '1', 10);
+          const slot = q.get('slot') || 'auto';
+          const data = await loadGalaxyData();
+          let g = createGalaxy(data, Number.isFinite(seed) ? seed : 1);
+          const validate = s => (s && s.version === 1 && Array.isArray(s.planets) ? { ok: true } : { ok: false, reason: 'bad shape' });
+          const saved = loadSlot('swr-galaxy-save', slot, validate);
+          if (saved.ok && saved.state.seed === g.seed) {
+            g = restoreGalaxy(saved.state);
+          }
+          const render = () => {
+            const rows = g.factions
+              .map(f => {
+                const held = g.planets.filter(p => p.owner === f.id);
+                const fleets = g.fleets.filter(x => x.owner === f.id).length;
+                return `<div class="rpg-row"><span><b>${f.id}</b> · ${held.length} worlds · ${fleets} fleets</span><span>${Math.round(f.credits)} cr</span></div>`;
+              })
+              .join('');
+            const wars = [];
+            for (const f of g.factions)
+              for (const h of g.factions) if (f.id < h.id && relationOf(g, f.id, h.id) === 1) wars.push(`${f.id} ⚔ ${h.id}`);
+            const log = g.log
+              .slice(-12)
+              .reverse()
+              .map(
+                e =>
+                  `<div><span class="rpg-dim">day ${e.day}</span> ${e.kind} ${e.planet || e.from || ''}${e.to ? ' → ' + e.to : ''}${e.between ? ' ' + e.between.join(' vs ') : ''}</div>`
+              )
+              .join('');
+            panel.innerHTML =
+              `<div class="rpg-h2">Day ${g.day} · ${g.planets.length} worlds · seed ${g.seed}</div>` +
+              `<div class="rpg-section">Factions</div>${rows}` +
+              `<div class="rpg-section">Wars: ${wars.length ? wars.join(' · ') : 'none (cold peace)'}</div>` +
+              `<div class="rpg-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button class="rpg-btn" data-a="1">+1 day</button><button class="rpg-btn" data-a="10">+10 days</button><button class="rpg-btn" data-a="100">+100 days</button><button class="rpg-btn" data-a="save">Save</button></div>` +
+              `<div class="rpg-section">Log</div>${log || '<div class="rpg-dim">quiet…</div>'}`;
+            panel.querySelectorAll('button').forEach(b =>
+              b.addEventListener('click', () => {
+                const a = b.dataset.a;
+                if (a === 'save') {
+                  saveSlot('swr-galaxy-save', 1, slot, summarizeGalaxy(g), validate);
+                  render();
+                  return;
+                }
+                tickGalaxy(g, parseInt(a, 10));
+                saveSlot('swr-galaxy-save', 1, slot, summarizeGalaxy(g), validate);
+                render();
+              })
+            );
+          };
+          render();
+        } catch (e) {
+          panel.innerHTML = `<div class="rpg-h2">Galaxy unavailable</div><div>${e.message}</div><div class="rpg-dim">Serve with the game mounted (SWR_GAME) — planets come from your own copy.</div>`;
+        }
+      } else if (q.has('planet')) {
         // Explore mode: fullscreen walkable terrain, no battle sim attached.
         document.body.style.padding = '0';
         document.body.style.maxWidth = 'none';

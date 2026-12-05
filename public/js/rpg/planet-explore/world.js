@@ -305,9 +305,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const { surfaceAt, SURFACES } = await import('../../game/landsurface.js');
   const { lighting } = await import('../../model.js');
   const { shadowSize } = await import('../../gfx.js');
-  const { createPlayer, gainXp, damage, heal, spendEnergy, restoreEnergy, addCredits, spendCredits, summarize } = await import(
-    '../rpg-core/player.js'
-  );
+  const { createPlayer, gainXp, damage, heal, spendEnergy, restoreEnergy, addCredits, spendCredits, summarize, xpForLevel, MAX_LEVEL } =
+    await import('../rpg-core/player.js');
   const { registerDemoGoods, createInventory, add, remove, count, list: invList } = await import('../rpg-core/inventory.js');
   const { createReputations, adjust, standingLabel, scoreOf } = await import('../rpg-core/reputation.js');
   const { createDeeds } = await import('../rpg-core/properties.js');
@@ -519,6 +518,12 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
   renderer.domElement.addEventListener('click', onClick);
 
+  // Scoped overlay root: every RPG panel inherits the visual spec.
+  // (Defined before any overlay so nothing hits the TDZ.)
+  const rpgHud = document.createElement('div');
+  rpgHud.id = 'rpgHud';
+  container.appendChild(rpgHud);
+
   const hud = document.createElement('div');
   hud.style.cssText =
     'position:fixed;left:12px;top:12px;z-index:10;background:#020608cc;color:#d7f3ff;font:12px/1.6 monospace;padding:10px 12px;border-radius:8px;border:1px solid #4fd2ff33';
@@ -528,6 +533,17 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hudStream = hud.querySelector('.stream');
   hud.querySelector('.hint').textContent =
     'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory';
+
+  // Bottom-right vitals: always-visible HP/EN/XP, same look as the inventory.
+  const vitals = document.createElement('div');
+  vitals.id = 'rpgVitals';
+  vitals.className = 'rpg-panel';
+  vitals.innerHTML =
+    `<div class="rpg-row"><span class="rpg-kicker">HP</span><span class="rpg-kicker" data-v="hpnum"></span></div><div class="rpg-bar hp"><i data-v="hp"></i></div>` +
+    `<div class="rpg-row"><span class="rpg-kicker">EN</span><span class="rpg-kicker" data-v="ennum"></span></div><div class="rpg-bar en"><i data-v="en"></i></div>` +
+    `<div class="rpg-bar xp" style="height:6px"><i data-v="xp"></i></div>`;
+  rpgHud.appendChild(vitals);
+  const vit = Object.fromEntries([...vitals.querySelectorAll('[data-v]')].map(e => [e.dataset.v, e]));
 
   // Hold-to-confirm ring (AC/FF style): keep the key down, the circle
   // closes, the action fires. Anchored above the avatar in world space.
@@ -553,9 +569,6 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   // HITO 4 interaction: nearest NPC/pickup in reach, hold E to act.
   // World feedback goes to the toast; the debug readout stays clean.
-  const rpgHud = document.createElement('div');
-  rpgHud.id = 'rpgHud';
-  container.appendChild(rpgHud);
   const toastEl = document.createElement('div');
   toastEl.id = 'rpgToast';
   toastEl.className = 'rpg-panel';
@@ -955,6 +968,12 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       ` hp=${Math.round(player.health)} en=${Math.round(player.energy)} cr=${player.credits} L${player.level}` +
       prompt +
       ` [${ring.dataset.dbg}]`;
+    // Bottom-right vitals mirror the inventory bars every frame.
+    vit.hp.style.width = `${Math.round((player.health / player.maxHealth) * 100)}%`;
+    vit.en.style.width = `${Math.round((player.energy / player.maxEnergy) * 100)}%`;
+    vit.xp.style.width = `${player.level < MAX_LEVEL ? Math.round((player.xp / xpForLevel(player.level)) * 100) : 100}%`;
+    vit.hpnum.textContent = `${Math.round(player.health)}/${player.maxHealth}`;
+    vit.ennum.textContent = `${Math.round(player.energy)}/${player.maxEnergy}`;
     if (streamStats) {
       let l0 = 0,
         instances = 0;

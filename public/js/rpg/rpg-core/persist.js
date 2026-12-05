@@ -12,7 +12,7 @@ const defaultStore = () => {
       return {
         get: k => globalThis.localStorage.getItem(k),
         set: (k, v) => globalThis.localStorage.setItem(k, v),
-        keys: () => Object.keys(globalThis.localStorage).filter(k => k.startsWith('swr-rpg-save:'))
+        keys: () => Object.keys(globalThis.localStorage)
       };
     }
   } catch {}
@@ -23,7 +23,54 @@ const defaultStore = () => {
   };
 };
 
-const slotKey = slot => `swr-rpg-save:${slot}`;
+const slotKey = (ns, slot) => `${ns}:${slot}`;
+
+/** Generic versioned slot (any subsystem: galaxy sim, scenarios...). */
+export function saveSlot(ns, version, slot, state, validate, store = defaultStore()) {
+  if (!slot) return { ok: false, reason: 'slot required' };
+  const doc = { version, savedAt: new Date().toISOString(), ...state };
+  const bad = validate(doc);
+  if (!bad.ok) return bad;
+  const json = JSON.stringify(doc);
+  try {
+    store.set(slotKey(ns, slot), json);
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+  return { ok: true, bytes: json.length, savedAt: doc.savedAt };
+}
+
+export function loadSlot(ns, slot, validate, store = defaultStore()) {
+  let raw = null;
+  try {
+    raw = store.get(slotKey(ns, slot));
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+  if (raw == null) return { ok: false, reason: 'empty slot' };
+  let doc;
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    return { ok: false, reason: 'corrupt save' };
+  }
+  const bad = validate(doc);
+  if (!bad.ok) return bad;
+  return { ok: true, state: doc };
+}
+
+export const listSlots = (ns, store = defaultStore()) => {
+  try {
+    return store
+      .keys()
+      .filter(k => k.startsWith(ns + ':'))
+      .map(k => k.slice(ns.length + 1));
+  } catch {
+    return [];
+  }
+};
+
+const RPG_NS = 'swr-rpg-save';
 
 /** Shape check: version + the RPG blocks HITO 4 persists. */
 export function validateRpgSave(s) {
@@ -35,43 +82,8 @@ export function validateRpgSave(s) {
   return { ok: true, version: s.version, savedAt: s.savedAt || null };
 }
 
-export function saveRpg(slot, state, store = defaultStore()) {
-  if (!slot) return { ok: false, reason: 'slot required' };
-  const doc = { version: RPG_SAVE_VERSION, savedAt: new Date().toISOString(), ...state };
-  const bad = validateRpgSave(doc);
-  if (!bad.ok) return bad;
-  const json = JSON.stringify(doc);
-  try {
-    store.set(slotKey(slot), json);
-  } catch (e) {
-    return { ok: false, reason: e.message };
-  }
-  return { ok: true, bytes: json.length, savedAt: doc.savedAt };
-}
+export const saveRpg = (slot, state, store) => saveSlot(RPG_NS, RPG_SAVE_VERSION, slot, state, validateRpgSave, store);
 
-export function loadRpg(slot, store = defaultStore()) {
-  let raw = null;
-  try {
-    raw = store.get(slotKey(slot));
-  } catch (e) {
-    return { ok: false, reason: e.message };
-  }
-  if (raw == null) return { ok: false, reason: 'empty slot' };
-  let doc;
-  try {
-    doc = JSON.parse(raw);
-  } catch {
-    return { ok: false, reason: 'corrupt save' };
-  }
-  const bad = validateRpgSave(doc);
-  if (!bad.ok) return bad;
-  return { ok: true, state: doc };
-}
+export const loadRpg = (slot, store) => loadSlot(RPG_NS, slot, validateRpgSave, store);
 
-export const listRpgSlots = (store = defaultStore()) => {
-  try {
-    return store.keys().map(k => k.replace('swr-rpg-save:', ''));
-  } catch {
-    return [];
-  }
-};
+export const listRpgSlots = (store = defaultStore()) => listSlots(RPG_NS, store);

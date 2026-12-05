@@ -48,7 +48,8 @@ for (const link of [
   'rpg.html?planet=7&biome=arid',
   'rpg.html?planet=7&biome=snow',
   'rpg.html?planet=7&biome=arid&n=512',
-  'rpg.html?planet=7&biome=snow&n=512'
+  'rpg.html?planet=7&biome=snow&n=512',
+  'rpg.html?galaxy=1'
 ])
   assert.ok(panel.includes(link), 'panel links to ' + link);
 
@@ -65,7 +66,8 @@ for (const link of [
   'rpg.html?planet=7&biome=arid',
   'rpg.html?planet=7&biome=snow',
   'rpg.html?planet=7&biome=arid&n=512',
-  'rpg.html?planet=7&biome=snow&n=512'
+  'rpg.html?planet=7&biome=snow&n=512',
+  'rpg.html?galaxy=1'
 ])
   assert.ok(index.includes(link), 'index links to ' + link);
 

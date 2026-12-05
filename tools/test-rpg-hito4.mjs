@@ -161,6 +161,8 @@ const persist = await mod('js/rpg/rpg-core/persist.js');
     'openInv',
     'project(camera)',
     'updateMatrixWorld',
+    'rpgVitals',
+    'xpForLevel',
     'SKY_YAW_RATE',
     'DAY_LENGTH',
     'driftOf',
