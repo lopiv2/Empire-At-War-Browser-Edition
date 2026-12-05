@@ -31,6 +31,13 @@ Objetivo: caminar a pie en terreno generado por semilla.
 
 - `rpg/planet-explore/gen.js`: `makePlanetTerrain(seed,{n≤128,bioma})` → objeto `t` compatible (ver TERRAIN_AUDIT §7). Determinista (`seededRandom`, no `Math.random`).
 - `rpg/planet-explore/world.js`: instancia `LandWorld` sintético + `Shooter` (reutiliza cámara/movimiento/colisión/armas). Sin combate obligatorio.
+> Status 2026-12-06: implemented as a standalone walkable prototype
+> (`public/js/rpg/planet-explore/gen.js|world.js`, demo
+> `rpg.html?planet=SEED&biome=arid|snow`, `tools/test-rpg-hito2.mjs`).
+> Scope note: the prototype reuses the engine material pipeline
+> (buildTerrain) plus heightAt/surfaceAt with a provisional third-person
+> avatar. Full LandWorld/Shooter integration (factions, units, combat)
+> moves to HITO 3, where terrain chunks need it anyway.
 - 2 biomas (ej. árido/nevado) cambiando `layers` (texturas vanilla) + `water.level` + `fog/weather`.
 - Controles: WASD+ratón (los de `shooter.js`), sprint, salto (`JUMP/GRAVITY`), `heightAt` para suelo.
 - Tests: determinismo (misma semilla = mismos `heights`), `surfaceAt` coherente, `heightAt` sin NaN.

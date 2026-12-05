@@ -1,10 +1,13 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SWR RPG · HITO 1 probe</title>
+    <title>SWR RPG · HITO 2 explore</title>
     <link rel="icon" href="favicon.ico" sizes="48x48" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+    </script>
     <style>
       :root {
         color-scheme: dark;
@@ -52,10 +55,10 @@
     </style>
   </head>
   <body>
-    <h1>◆ SWR RPG · HITO 1 — sonda de integración (solo lectura)</h1>
+    <h1>◆ SWR RPG · HITO 2 — explore prototype (read-only terrain, walkable)</h1>
     <p>
-      Sin juego vivo esta página muestra el estado de los adaptadores y la respuesta honesta (<code>no live game</code>). Con juego vivo,
-      usa el panel de <code>play.html?debug</code>.
+      Without a live game this page shows the adapter status and the honest answer (<code>no live game</code>). With a live game, use the
+      <code>play.html?debug</code> panel. New: walk a seeded planet with <code>?planet=SEED&biome=arid|snow</code>.
     </p>
     <div class="row">
       <a href="viewer.html?model=EV_STARDESTROYER.ALO&debug">A · Model viewer</a>
@@ -63,8 +66,10 @@
       <a href="play.html?mode=land&debug">C · Land battle</a>
       <a href="play.html?benchmark=100&debug">D · Benchmark 100</a>
       <a href="play.html?debug">E · Conquest menu</a>
+      <a href="rpg.html?planet=7&biome=arid">F · Walk arid 7</a>
+      <a href="rpg.html?planet=7&biome=snow">G · Walk snow 7</a>
     </div>
-    <pre id="out">cargando…</pre>
+    <pre id="out">loading…</pre>
     <script type="module">
       import { isRpgEnabled, RPG_PREFIX } from './js/rpg/flags.js';
       import { registerRpgType, listRpgTypes, clearRpgTypes } from './js/rpg/registry.js';
@@ -73,21 +78,46 @@
       import { describeTerrain } from './js/rpg/terrain-adapter.js';
       import { describeSaveSupport } from './js/rpg/save-adapter.js';
 
-      const probe = new URLSearchParams(location.search).has('probe');
-      registerRpgType(RPG_PREFIX + 'PROBE', { note: 'self-test' });
-      const report = {
-        rpgFlag: isRpgEnabled(),
-        prefix: RPG_PREFIX,
-        registry: listRpgTypes(),
-        events: { known: EVENTS, log: recent(5) },
-        galaxy: describeGalaxy(),
-        planets: listPlanets(),
-        terrain: describeTerrain(),
-        save: await describeSaveSupport().catch(e => ({ ok: false, reason: e.message }))
-      };
-      clearRpgTypes();
-      document.getElementById('out').textContent = JSON.stringify(report, null, 1);
-      if (probe) console.log('[rpg-probe]', report);
+      const q = new URLSearchParams(location.search);
+      if (q.has('planet')) {
+        // Explore mode: fullscreen walkable terrain, no battle sim attached.
+        document.body.style.padding = '0';
+        document.body.style.maxWidth = 'none';
+        document.querySelector('h1').remove();
+        document.querySelector('p').remove();
+        document.querySelector('.row').remove();
+        document.getElementById('out').remove();
+        const stage = document.createElement('div');
+        stage.style.cssText = 'position:fixed;inset:0';
+        document.body.appendChild(stage);
+        try {
+          const { SUPPORTED_BIOMES } = await import('./js/rpg/planet-explore/gen.js');
+          const seed = parseInt(q.get('planet') || '1', 10);
+          const biome = (q.get('biome') || 'arid').toLowerCase();
+          if (!Number.isFinite(seed)) throw new Error('planet must be an integer seed');
+          if (!SUPPORTED_BIOMES.includes(biome)) throw new Error(`unknown biome (supported: ${SUPPORTED_BIOMES.join(', ')})`);
+          const { createExploreWorld } = await import('./js/rpg/planet-explore/world.js');
+          await createExploreWorld({ seed, biome, n: 96, container: stage });
+        } catch (e) {
+          stage.innerHTML = `<pre>explore failed: ${e.message}\n<a href="rpg.html?probe">back to probe</a></pre>`;
+        }
+      } else {
+        const probe = q.has('probe');
+        registerRpgType(RPG_PREFIX + 'PROBE', { note: 'self-test' });
+        const report = {
+          rpgFlag: isRpgEnabled(),
+          prefix: RPG_PREFIX,
+          registry: listRpgTypes(),
+          events: { known: EVENTS, log: recent(5) },
+          galaxy: describeGalaxy(),
+          planets: listPlanets(),
+          terrain: describeTerrain(),
+          save: await describeSaveSupport().catch(e => ({ ok: false, reason: e.message }))
+        };
+        clearRpgTypes();
+        document.getElementById('out').textContent = JSON.stringify(report, null, 1);
+        if (probe) console.log('[rpg-probe]', report);
+      }
     </script>
   </body>
 </html>

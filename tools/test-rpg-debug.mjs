@@ -44,7 +44,9 @@ for (const link of [
   'viewer.html?model=EV_STARDESTROYER.ALO',
   'play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT',
   'play.html?mode=land',
-  'play.html?benchmark=100'
+  'play.html?benchmark=100',
+  'rpg.html?planet=7&biome=arid',
+  'rpg.html?planet=7&biome=snow'
 ])
   assert.ok(panel.includes(link), 'panel links to ' + link);
 
