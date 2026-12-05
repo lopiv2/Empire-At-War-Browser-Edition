@@ -100,17 +100,19 @@ function quadLayers(t, slot, quad) {
  * @param {Map} slot layer-index -> material slot (from t.paint.slot).
  */
 export function chunkArrays(sliced, slot) {
-  const { t, ox, oy } = sliced;
+  const { t, ox, oy, lod } = sliced;
+  const step = stepForLod(lod);
   const W = t.width,
     H = t.depth,
     h = t.heights;
-  // Per-vertex normals, same central-difference formula as buildTerrain.
+  // Per-vertex normals, same central-difference formula as buildTerrain,
+  // scaled by the LOD step (far verts are `step` cells apart).
   const normals = new Float32Array(W * H * 3);
   const HV = (x, y) => h[Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))];
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const nx = (HV(x - 1, y) - HV(x + 1, y)) / (2 * CELL),
-        ny = (HV(x, y - 1) - HV(x, y + 1)) / (2 * CELL),
+      const nx = (HV(x - 1, y) - HV(x + 1, y)) / (2 * CELL * step),
+        ny = (HV(x, y - 1) - HV(x, y + 1)) / (2 * CELL * step),
         len = Math.hypot(nx, ny, 1),
         o = (y * W + x) * 3;
       normals[o] = nx / len;
@@ -130,8 +132,10 @@ export function chunkArrays(sliced, slot) {
   let v = 0;
   const push = (gx, gy, L, cx, cy, shade, drop = 0) => {
     const o = v * 3;
-    pos[o] = (ox + gx) * CELL;
-    pos[o + 1] = (oy + gy) * CELL;
+    // Local grid indices map back to global cells through the LOD step,
+    // so every LOD spans the exact same world window (no gaps/overlaps).
+    pos[o] = (ox + gx * step) * CELL;
+    pos[o + 1] = (oy + gy * step) * CELL;
     pos[o + 2] = h[gy * W + gx] - drop;
     const no = (gy * W + gx) * 3;
     nor[o] = normals[no];

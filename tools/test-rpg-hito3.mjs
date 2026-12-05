@@ -112,8 +112,15 @@ const chunks = await mod('js/rpg/planet-explore/chunks.js');
   let minH = Infinity;
   for (const h of s0.t.heights) if (h < minH) minH = h;
   assert.ok(minZ < minH, 'skirt curtain drops below the terrain');
-  // World-space footprint tiles exactly one chunk window.
+  // World-space footprint tiles exactly one chunk window, at every LOD.
   assert.ok(arrays.pos[0] === 32 * 20 && arrays.pos[1] === 32 * 20, 'chunk origin in world units');
+  const s1arrays = chunks.chunkArrays(s1, slot);
+  let maxX = -Infinity;
+  for (let i = 0; i < s1arrays.pos.length; i += 3) if (s1arrays.pos[i] > maxX) maxX = s1arrays.pos[i];
+  assert.equal(maxX, (32 + 32) * 20, 'LOD1 spans the full window (no distant holes)');
+  let maxX0 = -Infinity;
+  for (let i = 0; i < arrays.pos.length; i += 3) if (arrays.pos[i] > maxX0) maxX0 = arrays.pos[i];
+  assert.equal(maxX0, maxX, 'LOD0 and LOD1 share the far edge');
 
   // LRU eviction returns entries for disposal.
   const loaded = new Map([
