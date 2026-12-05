@@ -41,69 +41,92 @@ const REFERENCE_MAPS = {
  */
 let dbReady = null;
 async function buildReferenceSky(THREE, biome) {
-  const [{ loadGameData }, { loadMap }, { loadModel, lighting, setPlanetEnvironment }, { loadALO }, { skyMaterial, drawSky }] =
-    await Promise.all([
-      import('../../gamedata.js'),
-      import('../../ted.js'),
-      import('../../model.js'),
-      import('../../alo.js'),
-      import('../../game/terrain.js')
-    ]);
-  dbReady ||= loadGameData(() => {});
-  await dbReady;
-  const map = await loadMap(REFERENCE_MAPS[biome]);
-  const env = (map.environments || []).find(e => e.name !== 'Cinematic') || map.environments[0] || map.environment;
-  if (!env) return null;
-  setPlanetEnvironment(env);
-  const [sun, f1, f2] = env.lights;
-  const n = v => new THREE.Vector3(...v).normalize();
-  lighting.sunDir.value.copy(n(sun.dir));
-  lighting.sunColor.value.setRGB(...sun.color.map(c => c * 1.6));
-  lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(c => c * 2 * (sun.intensity ?? 0.5)));
-  lighting.fillDir.value.copy(n(f1.dir).add(n(f2.dir)).normalize());
-  lighting.fillColor.value.setRGB(...f1.color.map((c, i) => (c + f2.color[i]) * 0.8));
-  lighting.fillColor2.value.setRGB(0, 0, 0);
-  lighting.fillWrap.value = 0;
-  lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
-  lighting.shadowTint.value.setRGB(-1, -1, -1);
+  const status = [`map=${REFERENCE_MAPS[biome]}`];
+  const done = extra => {
+    const report = { ...extra, status: status.join(' | ') };
+    console.info('[explore-sky]', report.status);
+    try {
+      window.__swrSkyStatus = report;
+    } catch {}
+    return report;
+  };
+  try {
+    const [{ db, loadGameData }, { loadMap }, { loadModel, lighting, setPlanetEnvironment }, { loadALO }, { skyMaterial, drawSky }] =
+      await Promise.all([
+        import('../../gamedata.js'),
+        import('../../ted.js'),
+        import('../../model.js'),
+        import('../../alo.js'),
+        import('../../game/terrain.js')
+      ]);
+    dbReady ||= loadGameData(() => {});
+    await dbReady;
+    status.push(`db types=${db.types.size}`);
+    const map = await loadMap(REFERENCE_MAPS[biome]);
+    status.push(`envs=${(map.environments || []).length}`);
+    const env = (map.environments || []).find(e => e.name !== 'Cinematic') || map.environments[0] || map.environment;
+    if (!env) return done({ sky: null, ticks: [], drawSky: null, name: 'none', meshes: 0, reason: 'no-environment' });
+    setPlanetEnvironment(env);
+    const [sun, f1, f2] = env.lights;
+    const n = v => new THREE.Vector3(...v).normalize();
+    lighting.sunDir.value.copy(n(sun.dir));
+    lighting.sunColor.value.setRGB(...sun.color.map(c => c * 1.6));
+    lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(c => c * 2 * (sun.intensity ?? 0.5)));
+    lighting.fillDir.value.copy(n(f1.dir).add(n(f2.dir)).normalize());
+    lighting.fillColor.value.setRGB(...f1.color.map((c, i) => (c + f2.color[i]) * 0.8));
+    lighting.fillColor2.value.setRGB(0, 0, 0);
+    lighting.fillWrap.value = 0;
+    lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
+    lighting.shadowTint.value.setRGB(-1, -1, -1);
 
-  const sky = new THREE.Scene();
-  const ticks = [];
-  for (const type of env.landSkies || []) {
-    const file = type.str('Land_Model_Name');
-    const inst = await loadModel(file).catch(() => null);
-    if (!inst) continue;
-    inst.root.scale.setScalar(type.num('Scale_Factor', 1));
-    const [ax, az] = env.skyAngles?.[type.name.toUpperCase()] || [0, 0];
-    inst.root.quaternion
-      .setFromEuler(new THREE.Euler((ax * Math.PI) / 180, 0, (az * Math.PI) / 180, 'ZYX'))
-      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
-    const data = await loadALO(file).catch(() => null);
-    const domes = new Map(
-      (data ? data.meshes : [])
-        .filter(m => /skydome/i.test(m.subs[0]?.material.shader || ''))
-        .map(m => [m.name.toUpperCase(), m.subs[0].material.params])
+    const sky = new THREE.Scene();
+    const ticks = [];
+    status.push(
+      `landSkies=${(env.landSkies || []).length}${(env.landSkies || []).map(t => t.name).join(',') ? ` (${(env.landSkies || []).map(t => t.name).join(',')})` : ''}`
     );
-    for (const [name, node] of inst.meshByName)
-      node.traverse(o => {
-        if (!o.isMesh) return;
-        const params = domes.get(name);
-        if (params) {
-          o.material = skyMaterial(params);
-          ticks.push(o.material.userData.tick);
-        } else {
-          const src = o.material;
-          o.material = src.clone();
-          if (src.uniforms?.map) o.material.uniforms.map.value = src.uniforms.map.value;
-          o.material.depthTest = false;
-          o.material.depthWrite = false;
-        }
-        o.frustumCulled = false;
+    for (const type of env.landSkies || []) {
+      const file = type.str('Land_Model_Name');
+      status.push(`model=${file}`);
+      const inst = await loadModel(file).catch(e => {
+        status.push(`loadModel failed: ${e.message}`);
+        return null;
       });
-    sky.add(inst.root);
-    break;
+      if (!inst) continue;
+      inst.root.scale.setScalar(type.num('Scale_Factor', 1));
+      const [ax, az] = env.skyAngles?.[type.name.toUpperCase()] || [0, 0];
+      inst.root.quaternion
+        .setFromEuler(new THREE.Euler((ax * Math.PI) / 180, 0, (az * Math.PI) / 180, 'ZYX'))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+      const data = await loadALO(file).catch(() => null);
+      const domes = new Map(
+        (data ? data.meshes : [])
+          .filter(m => /skydome/i.test(m.subs[0]?.material.shader || ''))
+          .map(m => [m.name.toUpperCase(), m.subs[0].material.params])
+      );
+      for (const [name, node] of inst.meshByName)
+        node.traverse(o => {
+          if (!o.isMesh) return;
+          const params = domes.get(name);
+          if (params) {
+            o.material = skyMaterial(params);
+            ticks.push(o.material.userData.tick);
+          } else {
+            const src = o.material;
+            o.material = src.clone();
+            if (src.uniforms?.map) o.material.uniforms.map.value = src.uniforms.map.value;
+            o.material.depthTest = false;
+            o.material.depthWrite = false;
+          }
+          o.frustumCulled = false;
+        });
+      sky.add(inst.root);
+      status.push(`domes=${[...inst.meshByName.keys()].length} meshes, skydome-shaders=${ticks.length}`);
+      break;
+    }
+    return done({ sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome], meshes: sky.children.length });
+  } catch (e) {
+    return done({ sky: null, ticks: [], drawSky: null, name: 'none', meshes: 0, reason: e.message });
   }
-  return { sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome], meshes: sky.children.length };
 }
 
 // Scatterable layer kinds per biome (subset of the biome's layer kinds;
@@ -334,7 +357,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hud = document.createElement('div');
   hud.style.cssText =
     'position:fixed;left:12px;top:12px;z-index:10;background:#020608cc;color:#d7f3ff;font:12px/1.6 monospace;padding:10px 12px;border-radius:8px;border:1px solid #4fd2ff33';
-  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}${skyState ? ` sky=${skyState.name} (${skyState.meshes})` : ' sky=fallback'}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
+  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}${skyState && skyState.sky ? ` sky=${skyState.name} (${skyState.meshes})` : ` sky=fallback (${(skyState && skyState.reason) || 'failed'})`}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
   container.appendChild(hud);
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
@@ -412,7 +435,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
     // Authored skydome first (domes track the eye), then the world.
     renderer.clear();
-    if (skyState) {
+    if (skyState && skyState.sky) {
       for (const f of skyState.ticks) f(dt);
       for (const d of skyState.sky.children) d.position.setFromMatrixPosition(camera.matrixWorld);
       skyState.drawSky(renderer, skyState.sky, camera);
