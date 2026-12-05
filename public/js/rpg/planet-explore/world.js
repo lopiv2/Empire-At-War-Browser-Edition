@@ -239,7 +239,10 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   } catch (e) {
     console.warn('explore sky:', e.message);
   }
+  // Authored skydome replaces the flat fallback color: with autoClear
+  // off, three.js still paints scene.background over the sky pass.
   renderer.autoClear = false;
+  if (skyState && skyState.sky) scene.background = null;
 
   // Height/surface facades: the global field (or single mesh terrain)
   // plugged into the engine queries, which only read documented fields.
