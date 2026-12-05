@@ -35,15 +35,22 @@ const REFERENCE_MAPS = {
  * the land skydome model. Mirrors LandGame.applyEnvironment()
  * (public/js/game/landgame.js): first landSkies entry, skydome-shader
  * meshes get skyMaterial(), the rest render depthless behind everything.
+ * The engine type database is loaded first (same loadGameData() call the
+ * battles use): environment landSkies resolve through db.type().
  * Returns null when the reference map cannot load (plain bg color remains).
  */
+let dbReady = null;
 async function buildReferenceSky(THREE, biome) {
-  const [{ loadMap }, { loadModel, lighting, setPlanetEnvironment }, { loadALO }, { skyMaterial, drawSky }] = await Promise.all([
-    import('../../ted.js'),
-    import('../../model.js'),
-    import('../../alo.js'),
-    import('../../game/terrain.js')
-  ]);
+  const [{ loadGameData }, { loadMap }, { loadModel, lighting, setPlanetEnvironment }, { loadALO }, { skyMaterial, drawSky }] =
+    await Promise.all([
+      import('../../gamedata.js'),
+      import('../../ted.js'),
+      import('../../model.js'),
+      import('../../alo.js'),
+      import('../../game/terrain.js')
+    ]);
+  dbReady ||= loadGameData(() => {});
+  await dbReady;
   const map = await loadMap(REFERENCE_MAPS[biome]);
   const env = (map.environments || []).find(e => e.name !== 'Cinematic') || map.environments[0] || map.environment;
   if (!env) return null;
@@ -96,7 +103,7 @@ async function buildReferenceSky(THREE, biome) {
     sky.add(inst.root);
     break;
   }
-  return { sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome] };
+  return { sky, ticks, drawSky, name: env.name || REFERENCE_MAPS[biome], meshes: sky.children.length };
 }
 
 // Scatterable layer kinds per biome (subset of the biome's layer kinds;
@@ -327,7 +334,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hud = document.createElement('div');
   hud.style.cssText =
     'position:fixed;left:12px;top:12px;z-index:10;background:#020608cc;color:#d7f3ff;font:12px/1.6 monospace;padding:10px 12px;border-radius:8px;border:1px solid #4fd2ff33';
-  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}${skyState ? ` sky=${skyState.name}` : ''}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
+  hud.innerHTML = `<b>◆ explore</b> seed=${seed} biome=${biome} n=${n}${chunked ? ' (streamed)' : ''}${skyState ? ` sky=${skyState.name} (${skyState.meshes})` : ' sky=fallback'}<br><span></span><br><span class="stream"></span><span class="hint">click to look · WASD move · Shift run · Space jump</span>`;
   container.appendChild(hud);
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
