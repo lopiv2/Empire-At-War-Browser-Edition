@@ -107,6 +107,8 @@ assert.throws(() => gen.makePlanetTerrain(1, { biome: 'lava' }), /unknown biome/
   assert.ok(src.includes('buildTerrain'), 'world.js renders through buildTerrain');
   assert.ok(src.includes('heightAt'), 'world.js grounds through heightAt');
   assert.ok(src.includes('surfaceAt'), 'world.js reports surfaceAt');
+  assert.ok(src.includes('camera.up.set(0, 0, 1)'), 'world.js levels the horizon for the Z-up world');
+  assert.ok(src.includes('rotateX(Math.PI / 2)'), 'world.js stands the avatar capsule onto Z');
   // Every relative dynamic import must resolve to a real file (regression:
   // '../game/…' from planet-explore/ used to 404 as js/rpg/game/…).
   const dir = path.join(pub, 'js/rpg/planet-explore');

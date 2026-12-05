@@ -49,13 +49,18 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   if (t.water && t.water.on) scene.add(await buildWater(t));
 
   // Provisional avatar: a capsule standing on the terrain.
+  // NOTE: this engine is Z-up (height lives in position.z), while
+  // THREE.CapsuleGeometry grows along Y, so the geometry is baked onto Z.
+  const avatarGeo = new THREE.CapsuleGeometry(8, 24, 4, 12);
+  avatarGeo.rotateX(Math.PI / 2);
   const avatar = new THREE.Mesh(
-    new THREE.CapsuleGeometry(8, 24, 4, 12),
+    avatarGeo,
     new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 })
   );
   scene.add(avatar);
 
   const camera = new THREE.PerspectiveCamera(70, 1, 1, side * 6);
+  camera.up.set(0, 0, 1); // Z-up world: keeps the horizon level
   const onResize = () => {
     const w = container.clientWidth || innerWidth,
       h = container.clientHeight || innerHeight;
