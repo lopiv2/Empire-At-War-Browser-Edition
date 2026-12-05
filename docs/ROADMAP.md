@@ -34,6 +34,8 @@ Objetivo: caminar a pie en terreno generado por semilla.
 > Status 2026-12-06: implemented as a standalone walkable prototype
 > (`public/js/rpg/planet-explore/gen.js|world.js`, demo
 > `rpg.html?planet=SEED&biome=arid|snow`, `tools/test-rpg-hito2.mjs`).
+> User-verified in browser: terrain renders, walk/run/jump work, strafe
+> matches shooter convention (fixed 1260898).
 > Scope note: the prototype reuses the engine material pipeline
 > (buildTerrain) plus heightAt/surfaceAt with a provisional third-person
 > avatar. Full LandWorld/Shooter integration (factions, units, combat)
