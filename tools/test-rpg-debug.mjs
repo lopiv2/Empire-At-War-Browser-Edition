@@ -56,7 +56,8 @@ for (const link of [
   'viewer.html?model=EV_STARDESTROYER.ALO',
   'play.html?autostart&faction=Empire&enemy=Rebel&map=KUAT',
   'play.html?mode=land',
-  'play.html?benchmark=100'
+  'play.html?benchmark=100',
+  'rpg.html?probe'
 ])
   assert.ok(index.includes(link), 'index links to ' + link);
 
