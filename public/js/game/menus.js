@@ -36,6 +36,8 @@ import {
   edgePan,
   scrollSpeed,
   setScrollSpeed,
+  galacticZoomSpeed,
+  setGalacticZoomSpeed,
   setEdgePan,
   mouseCode,
   isMouseAction
@@ -73,7 +75,9 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
   { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
-  { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') }
+  { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
+  { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Galactic autosave every', min: 0, max: 60, step: 1, show: v => (v > 0 ? `${v} min` : 'Off'), gc: true },
+  { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
 ];
 const TWEAK_EXTRA = [
   'IDC_TWEAK_PARTICLE_COUNT_LABEL',
@@ -872,13 +876,14 @@ export class Menus {
     ];
     const rows = [
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
+      ...TWEAK_SLIDERS.filter(t => t.gc).map(t => ({ ctls: sliderCtl(t.id, 0) })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
       { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
       ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
       ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
-      ...TWEAK_SLIDERS.filter(t => !t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
+      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -1272,19 +1277,36 @@ export class Menus {
       below = after && def.controls.filter(c => c.y > after.y && c.cls === 'Button').sort((a, b) => a.y - b.y)[0],
       room = after && below ? below.y - after.y : 0,
       at = after ? after.y + room : 0,
+      // ours: a galactic zoom speed row under the scroll speed one, spaced like the two game speed rows
+      speedRow = def?.controls.find(c => c.id === 'IDC_SCROLL_SPEED_SLIDER'),
+      speedText = def?.controls.find(c => c.id === 'IDC_SCROLL_SPEED'),
+      speedGap = (def?.controls.find(c => c.id === 'IDC_STRATEGIC_GAME_SPEED_SLIDER')?.y ?? 0) - (def?.controls.find(c => c.id === 'IDC_GAME_SPEED_SLIDER')?.y ?? 0),
+      zoomRoom = speedRow && speedText && speedGap > 0 ? speedGap : 0,
+      zoomAt = speedRow ? speedRow.y + speedRow.h + 1 : 0,
+      grow = room + zoomRoom,
+      shift = y => (zoomRoom && y >= zoomAt ? zoomRoom : 0) + (room && y >= at ? room : 0),
+      ours = new Set(['IDC_EDGE_PAN', 'IDC_GALACTIC_ZOOM_SPEED_SLIDER', 'IDC_GALACTIC_ZOOM_SPEED']),
       dlg = await this.push(
         'IDD_GAMEPLAY_OPTIONS_DIALOG',
-        room
+        grow
           ? {
-              size: { w: def.w, h: def.h + room },
-              extra: [checkBox('IDC_EDGE_PAN', after.x, at, after.w, after.h)],
+              size: { w: def.w, h: def.h + grow },
+              extra: [
+                ...(room ? [checkBox('IDC_EDGE_PAN', after.x, at + zoomRoom, after.w, after.h)] : []),
+                ...(zoomRoom
+                  ? [
+                      { ...speedRow, id: 'IDC_GALACTIC_ZOOM_SPEED_SLIDER', y: speedRow.y + zoomRoom },
+                      { ...speedText, id: 'IDC_GALACTIC_ZOOM_SPEED', text: '', y: speedText.y + zoomRoom }
+                    ]
+                  : [])
+              ],
               adjust: c =>
-                c.id === 'IDC_EDGE_PAN'
+                ours.has(c.id)
                   ? null
-                  : c.kind === 'GROUPBOX' && c.y < at && c.y + c.h > at
-                    ? { ...c, h: c.h + room }
-                    : c.y >= at
-                      ? { ...c, y: c.y + room }
+                  : c.kind === 'GROUPBOX' && c.y < zoomAt && c.y + c.h > zoomAt
+                    ? { ...c, h: c.h + grow }
+                    : shift(c.y)
+                      ? { ...c, y: c.y + shift(c.y) }
                       : null
             }
           : undefined
@@ -1293,6 +1315,7 @@ export class Menus {
     dlg.setText('IDC_EDGE_PAN', 'Pan the camera at the screen edges');
     const edgeBox = dlg.ctl('IDC_EDGE_PAN');
     if (edgeBox) edgeBox.title = EDGE_PAN_TIP;
+    dlg.setText('IDC_GALACTIC_ZOOM_SPEED', 'Galactic Zoom Speed');
     let simplified = false;
     try {
       simplified = localStorage.getItem('swr-simplified-faction-colors') === '1';
@@ -1313,7 +1336,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed() };
+      was = { speed: g.speed, auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -1347,6 +1370,7 @@ export class Menus {
       dlg.check('IDC_BOTH_MOUSE_BUTTONS_ROTATE', bothButtonsRotate(), setBothButtonsRotate);
       dlg.check('IDC_EDGE_PAN', edgePan(), setEdgePan);
       dlg.slider('IDC_SCROLL_SPEED_SLIDER', scrollSpeed(), setScrollSpeed);
+      dlg.slider('IDC_GALACTIC_ZOOM_SPEED_SLIDER', galacticZoomSpeed(), setGalacticZoomSpeed);
       if (g.galactic) dlg.check('IDC_AUTORESOLVE', autoResolve, setAutoResolve);
     };
     show();
@@ -1385,6 +1409,7 @@ export class Menus {
       setBothButtonsRotate(was.both);
       setEdgePan(was.edge);
       setScrollSpeed(was.scroll);
+      setGalacticZoomSpeed(was.zoom);
       if (g.galactic) setAutoResolve(was.autoResolve);
       this.pop();
     });
@@ -1401,6 +1426,7 @@ export class Menus {
       setBothButtonsRotate(false);
       setEdgePan(false);
       setScrollSpeed(0.5);
+      setGalacticZoomSpeed(0.5);
       if (g.galactic) setAutoResolve(false);
       show();
     });

@@ -67,6 +67,7 @@ import { CorruptionPanel, loadCorruptionAssets } from './corruptionpanel.js';
 import { SlicePanel, loadSliceAssets } from './slicepanel.js';
 import { HackPanel, loadHackAssets } from './hackpanel.js';
 import { snapshot, putSave } from './savegame.js';
+import { GalacticAutosave } from './galacticautosave.js';
 import { galacticBenchmark, aiActivity, activityText, commandCount, unitCount } from './galacticbenchmark.js';
 import { executeHack } from './galactichack.js';
 import { SabotagePanel, loadSabotageAssets } from './sabotagepanel.js';
@@ -118,7 +119,7 @@ import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
-import { pressed, held, edgePan, mouseBind, scrollRate } from './keybinds.js';
+import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -561,6 +562,7 @@ export class GalacticGame {
     }
     this.battles = new GalacticBattles(this);
     this.pendingBattle = new PendingBattle(this);
+    this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
     if (hs?.battles) this.battles.restore(hs.battles);
     if (this.setup.result) {
@@ -3636,7 +3638,7 @@ export class GalacticGame {
       base = this.cam.pull,
       lo = base * 0.4,
       hi = base * 2.5;
-    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(1.15, steps)));
+    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(galacticZoomStep(), steps)));
     if (to === v.pullTo) return false;
     v.pullTo = to;
     return true;
@@ -4060,6 +4062,7 @@ export class GalacticGame {
       if (!this.battle && !this.net) {
         this.simulate(real * this.rate);
         if (this.over) return;
+        this.autosave?.step(real);
       }
     }
     if (this.battleFlash !== undefined && !this.battle) this.endBattleFlash();
