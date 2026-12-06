@@ -161,25 +161,47 @@ async function buildReferenceSky(THREE, biome) {
   }
 }
 
+// HITO 7 POI flag: pole + glow marker + floating label.
+function makePoiMarker(THREE, label, color = '#7dffb0') {
+  const group = new THREE.Group();
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.5, 1.5, 70, 6),
+    new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.8 })
+  );
+  pole.position.z = 35;
+  const beacon = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(9, 0),
+    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 })
+  );
+  beacon.position.z = 78;
+  const tag = makeTag(THREE, label, color);
+  tag.position.z = 104;
+  group.add(pole, beacon, tag);
+  return { group, beacon };
+}
+
+// Shared canvas label sprite (NPC names, POI flags).
+function makeTag(THREE, text, color = '#ffffff') {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 64;
+  const g = cv.getContext('2d');
+  g.font = '700 34px monospace';
+  g.textAlign = 'center';
+  g.fillStyle = 'rgba(2,8,12,0.65)';
+  g.fillRect(0, 4, 256, 56);
+  g.fillStyle = color;
+  g.fillText(text, 128, 45);
+  const tex = new THREE.CanvasTexture(cv);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(110, 28, 1);
+  return sp;
+}
+
 // HITO 4 demo cast: two locals to talk to plus pickup nodes to gather.
 // Positions derive from the seed, heights from the live field.
 function buildCast(THREE, scene, heightAt, queryH, seed, side) {
-  const label = (text, color = '#ffffff') => {
-    const cv = document.createElement('canvas');
-    cv.width = 256;
-    cv.height = 64;
-    const g = cv.getContext('2d');
-    g.font = '700 34px monospace';
-    g.textAlign = 'center';
-    g.fillStyle = 'rgba(2,8,12,0.65)';
-    g.fillRect(0, 4, 256, 56);
-    g.fillStyle = color;
-    g.fillText(text, 128, 45);
-    const tex = new THREE.CanvasTexture(cv);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sp.scale.set(110, 28, 1);
-    return sp;
-  };
+  const label = (text, color) => makeTag(THREE, text, color);
   const capsule = color => {
     const geo = new THREE.CapsuleGeometry(8, 24, 4, 12);
     geo.rotateX(Math.PI / 2);
@@ -199,16 +221,33 @@ function buildCast(THREE, scene, heightAt, queryH, seed, side) {
     scene.add(mesh, tag);
     return { ...d, x, y, mesh, tag };
   });
+  // Recursos repartidos por TODO el mapa (no solo alrededor del spawn):
+  //determinista por semilla para que los saves sigan siendo consistentes.
+  const rng = (() => {
+    let s = (seed >>> 0) * 1664525 + 1013904223 >>> 0 || 1;
+    return () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  })();
+  const PICKUP_COUNT = 70;
   const pickups = [];
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2 + (seed % 10) * 0.3;
-    const rad = 200 + (i % 3) * 150;
-    const x = Math.min(side, Math.max(0, spawn.x + Math.cos(ang) * rad));
-    const y = Math.min(side, Math.max(0, spawn.y + Math.sin(ang) * rad));
-    const item = i % 3 === 2 ? 'RPG_ITEM_SCRAP' : 'RPG_ITEM_ORE';
+  const margin = 100;
+  for (let i = 0; i < PICKUP_COUNT; i++) {
+    const x = margin + rng() * Math.max(1, side - margin * 2);
+    const y = margin + rng() * Math.max(1, side - margin * 2);
+    const r = rng();
+    const item = r < 0.6 ? 'RPG_ITEM_ORE' : r < 0.9 ? 'RPG_ITEM_SCRAP' : 'RPG_ITEM_RATION';
     const mesh = new THREE.Mesh(
       new THREE.IcosahedronGeometry(9, 0),
-      new THREE.MeshStandardMaterial({ color: item.endsWith('ORE') ? 0xc9a227 : 0x9aa3ad, roughness: 0.9, emissive: 0x221a08 })
+      new THREE.MeshStandardMaterial({
+        color: item === 'RPG_ITEM_ORE' ? 0xc9a227 : item === 'RPG_ITEM_SCRAP' ? 0x9aa3ad : 0x7dffb0,
+        roughness: 0.9,
+        emissive: 0x221a08
+      })
     );
     mesh.position.set(x, y, heightAt(queryH, x, y) + 6);
     scene.add(mesh);
@@ -314,6 +353,19 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const { registerEconomyGoods, basePrice } = await import('../economy/goods.js');
   const { unitPrice, marketBuy, marketSell, stockOf } = await import('../economy/market.js');
   const { createSim, tickSim, summarizeSim, restoreSim } = await import('../economy/simulation.js');
+  const { generateOffers, lockedOffers } = await import('../missions/gen.js');
+  const {
+    createBoard,
+    acceptOffered,
+    abandon: abandonMission,
+    grantReward,
+    noteVisit,
+    noteCourier,
+    noteTrade,
+    notePickup,
+    readyToTurnIn,
+    completeMission
+  } = await import('../missions/tracker.js');
   registerDemoGoods();
   registerEconomyGoods();
 
@@ -453,6 +505,52 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const postMarket = () => sim.stations.find(s => s.id === 'post').market;
   const SIM_DAY_SECONDS = 20;
   let simClock = 0;
+  // HITO 7 mission board: offers are generated, never stored; accepted and
+  // finished missions persist below.
+  const board = createBoard();
+  let shownOffers = [];
+  const poiMarks = new Map(); // missionId -> { group, spinners }
+  const warNow = () => {
+    try {
+      const raw = globalThis.localStorage?.getItem('swr-galaxy-save:auto');
+      if (!raw) return false;
+      const g = JSON.parse(raw);
+      return g && typeof g === 'object' && Object.values(g.relations || {}).some(r => r === 1);
+    } catch {
+      return false;
+    }
+  };
+  const poiRoots = new THREE.Group();
+  scene.add(poiRoots);
+  const poiSpinners = [];
+  /** Flag markers for visit/courier objectives (removed on completion). */
+  const spawnPoiMarks = m => {
+    clearPoiMarks(m.id);
+    const spots = m.objective.type === 'visit' ? m.objective.spots : m.objective.type === 'courier' ? [m.objective] : [];
+    const group = new THREE.Group();
+    for (const s of spots) {
+      if (m.objective.type === 'visit' && s.done) continue;
+      if (m.objective.type === 'courier' && s.pickedUp) continue;
+      const { group: flag, beacon } = makePoiMarker(THREE, s.label || m.title);
+      flag.position.set(s.x, s.y, heightAt(queryH, s.x, s.y));
+      group.add(flag);
+      poiSpinners.push(beacon);
+    }
+    group.userData.missionId = m.id;
+    poiRoots.add(group);
+    poiMarks.set(m.id, group);
+  };
+  const clearPoiMarks = id => {
+    const g = poiMarks.get(id);
+    if (!g) return;
+    poiRoots.remove(g);
+    poiMarks.delete(id);
+    for (let i = poiSpinners.length - 1; i >= 0; i--) {
+      let p = poiSpinners[i];
+      while (p && p !== g) p = p.parent;
+      if (p === g) poiSpinners.splice(i, 1);
+    }
+  };
 
   const persistNow = () =>
     saveRpg('explore', {
@@ -464,7 +562,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       properties: deeds.map(d => ({ ...d })),
       collected: cast.pickups.filter(p => p.taken).map(p => p.id),
       flags: { ...flags },
-      sim: summarizeSim(sim)
+      sim: summarizeSim(sim),
+      missions: { active: board.active.map(m => ({ ...m })), done: board.done.slice(-20).map(m => ({ ...m })) }
     });
   const restoreSave = () => {
     const r = loadRpg('explore');
@@ -474,12 +573,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     Object.assign(reps, r.state.reputations || {});
     Object.assign(flags, r.state.flags || {});
     if (r.state.sim) sim = restoreSim(r.state.sim);
+    for (const m of r.state.missions?.active || []) if (m.status === 'active') board.active.push({ ...m });
+    for (const m of r.state.missions?.done || []) board.done.push({ ...m });
     const gone = new Set(r.state.collected || []);
     for (const p of cast.pickups) {
       if (!gone.has(p.id)) continue;
       p.taken = true;
       scene.remove(p.mesh);
     }
+    for (const m of board.active) spawnPoiMarks(m);
     return true;
   };
   const restored = restoreSave();
@@ -496,17 +598,33 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     onKey(true, e);
     if (e.repeat) return;
     if (e.code === 'Escape') {
-      if (invOpen) closeInv();
+      if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
+      else if (invOpen) closeInv();
       else closeDialog();
     } else if (e.code === 'KeyI' && !e.repeat) {
+      if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
       if (talkingTo) closeDialog();
       if (invOpen) closeInv();
       else openInv();
+    } else if ((e.code === 'KeyJ' || e.code === 'KeyQ') && !e.repeat) {
+      if (invOpen) closeInv();
+      if (talkingTo) closeDialog();
+      if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
+      else openJournal();
     }
   };
   const ku = e => onKey(false, e);
+  // Limpia teclas atascadas (p. ej. soltar WASD fuera de la ventana o
+  // abrir un diálogo con W pulsada dejaba al avatar andando solo).
+  const clearKeys = () => keys.clear();
+  const onBlur = () => clearKeys();
+  const onVis = () => {
+    if (document.hidden) clearKeys();
+  };
   addEventListener('keydown', kd);
   addEventListener('keyup', ku);
+  addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', onVis);
   const onMouse = e => {
     if (document.pointerLockElement !== renderer.domElement) return;
     yaw -= e.movementX * 0.0022; // shooter.js SENS
@@ -532,7 +650,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
   hud.querySelector('.hint').textContent =
-    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory';
+    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory · J contracts';
 
   // Bottom-right vitals: always-visible HP/EN/XP, same look as the inventory.
   const vitals = document.createElement('div');
@@ -589,6 +707,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   rpgHud.appendChild(dialog);
   let talkingTo = null;
   let invOpen = false;
+  let journalOpen = false;
 
   // Inventory panel (top right, toggled with I): full character sheet.
   const invEl = document.createElement('div');
@@ -598,6 +717,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   rpgHud.appendChild(invEl);
   const bar = (cls, frac) => `<div class="rpg-bar ${cls}"><i style="width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%"></i></div>`;
   const renderInv = () => {
+    const contractProgress = m => {
+      const o = m.objective;
+      if (!o) return '';
+      if (o.type === 'deliver') return o.qty + 'x — turn in to ' + o.to;
+      if (o.type === 'courier') return o.pickedUp ? 'return to ' + o.to : 'find the cache';
+      if (o.type === 'visit') return o.spots.filter(x => x.done).length + '/' + o.spots.length + ' waypoints';
+      if (o.type === 'profit') return (o.earned || 0) + '/' + o.amount + 'c traded';
+      return '';
+    };
     const s = summarize(player);
     const goods = invList(bag);
     invEl.innerHTML =
@@ -631,16 +759,228 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         renderInv();
       })
     );
+    invEl.querySelectorAll('[data-a^="drop:"]').forEach(b =>
+      b.addEventListener('click', () => {
+        abandonMission(board, b.dataset.a.slice(5));
+        clearPoiMarks(b.dataset.a.slice(5));
+        say('contract dropped');
+        persistNow();
+        renderInv();
+      })
+    );
   };
   const openInv = () => {
+    clearKeys();
+    if (journalOpen) closeJournal();
     invOpen = true;
     invEl.removeAttribute('hidden');
     renderInv();
     if (document.exitPointerLock) document.exitPointerLock();
   };
   const closeInv = () => {
+    clearKeys();
     invOpen = false;
     invEl.setAttribute('hidden', '');
+  };
+
+  // Diario de misiones (tecla J/Q): misiones en curso con progreso real.
+  const questEl = document.createElement('div');
+  questEl.id = 'rpgQuests';
+  questEl.className = 'rpg-panel';
+  questEl.setAttribute('hidden', '');
+  rpgHud.appendChild(questEl);
+  const trackerEl = document.createElement('div');
+  trackerEl.id = 'rpgTracker';
+  trackerEl.className = 'rpg-panel';
+  rpgHud.appendChild(trackerEl);
+  // Radar abajo-izquierda estilo escuadra naranja (N fijo, norte = +Y).
+  const radarEl = document.createElement('div');
+  radarEl.id = 'rpgRadar';
+  radarEl.className = 'rpg-panel';
+  radarEl.innerHTML =
+    `<div class="rpg-radar-head"><span>RADAR</span><span class="rpg-radar-n">N</span><span></span></div>` +
+    `<canvas width="184" height="184"></canvas>`;
+  rpgHud.appendChild(radarEl);
+  const radarCv = radarEl.querySelector('canvas');
+  const rctx = radarCv.getContext('2d');
+  const RADAR_RANGE = Math.max(400, side * 0.3);
+  const radarPlot = (x, y) => {
+    const dx = x - pos.x;
+    const dy = y - pos.y;
+    const d = Math.hypot(dx, dy) || 0.0001;
+    const k = d > RADAR_RANGE ? RADAR_RANGE / d : 1;
+    const R = 86;
+    return { sx: 92 + (dx * k * R) / RADAR_RANGE, sy: 92 - (dy * k * R) / RADAR_RANGE, far: d > RADAR_RANGE };
+  };
+  const radarTri = (sx, sy, size, color) => {
+    rctx.fillStyle = color;
+    rctx.beginPath();
+    rctx.moveTo(sx, sy - size);
+    rctx.lineTo(sx + size * 0.8, sy + size * 0.7);
+    rctx.lineTo(sx - size * 0.8, sy + size * 0.7);
+    rctx.closePath();
+    rctx.fill();
+  };
+  const drawRadar = () => {
+    const W = 184;
+    rctx.clearRect(0, 0, W, W);
+    rctx.save();
+    // Fondo circular recortado.
+    rctx.beginPath();
+    rctx.arc(92, 92, 86, 0, Math.PI * 2);
+    rctx.fillStyle = 'rgba(3,7,11,0.9)';
+    rctx.fill();
+    rctx.clip();
+    // Anillos + cruz.
+    rctx.strokeStyle = 'rgba(200,220,230,0.35)';
+    rctx.lineWidth = 1;
+    for (const r of [86, 57, 29]) {
+      rctx.beginPath();
+      rctx.arc(92, 92, r, 0, Math.PI * 2);
+      rctx.stroke();
+    }
+    rctx.strokeStyle = 'rgba(200,220,230,0.25)';
+    rctx.beginPath();
+    rctx.moveTo(6, 92);
+    rctx.lineTo(178, 92);
+    rctx.moveTo(92, 6);
+    rctx.lineTo(92, 178);
+    rctx.stroke();
+    // Recursos cercanos.
+    for (const p of cast.pickups) {
+      if (p.taken) continue;
+      const { sx, sy } = radarPlot(p.x, p.y);
+      if (sx < 6 || sx > 178 || sy < 6 || sy > 178) continue;
+      rctx.fillStyle = p.item === 'RPG_ITEM_ORE' ? '#c9a227' : p.item === 'RPG_ITEM_SCRAP' ? '#9aa3ad' : '#7dffb0';
+      rctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+    }
+    // NPCs.
+    for (const npc of cast.npcs) {
+      const { sx, sy } = radarPlot(npc.x, npc.y);
+      rctx.fillStyle = '#ffd98a';
+      rctx.save();
+      rctx.translate(sx, sy);
+      rctx.rotate(Math.PI / 4);
+      rctx.fillRect(-3, -3, 6, 6);
+      rctx.restore();
+    }
+    // Objetivos de contratos activos: triángulos rojos como la referencia.
+    for (const m of board.active) {
+      const o = m.objective;
+      if (!o) continue;
+      if (o.type === 'visit')
+        for (const s of o.spots) {
+          if (s.done) continue;
+          const { sx, sy } = radarPlot(s.x, s.y);
+          radarTri(sx, sy, 6, '#ff3b30');
+        }
+      else if (o.type === 'courier' && !o.pickedUp) {
+        const { sx, sy } = radarPlot(o.x, o.y);
+        radarTri(sx, sy, 6, '#ff3b30');
+      }
+    }
+    // Jugador al centro, verde, orientado según yaw (norte = +Y).
+    rctx.save();
+    rctx.translate(92, 92);
+    rctx.rotate(Math.PI / 2 - yaw);
+    rctx.fillStyle = '#2dffa0';
+    rctx.beginPath();
+    rctx.moveTo(0, -9);
+    rctx.lineTo(6, 7);
+    rctx.lineTo(-6, 7);
+    rctx.closePath();
+    rctx.fill();
+    rctx.restore();
+    rctx.restore();
+    // Aro exterior.
+    rctx.strokeStyle = 'rgba(200,220,230,0.5)';
+    rctx.beginPath();
+    rctx.arc(92, 92, 86, 0, Math.PI * 2);
+    rctx.stroke();
+  };
+  const missionProgress = m => {
+    const o = m.objective;
+    if (!o) return '';
+    if (o.type === 'deliver') return `${Math.min(count(bag, o.item), o.qty)}/${o.qty}x — entrégalo a ${o.to}`;
+    if (o.type === 'courier') return o.pickedUp ? `vuelve con ${o.to}` : 'encuentra el alijo';
+    if (o.type === 'visit') return `${o.spots.filter(x => x.done).length}/${o.spots.length} puntos`;
+    if (o.type === 'profit') return `${o.earned || 0}/${o.amount}c comerciados`;
+    return '';
+  };
+  const renderJournal = () => {
+    const ready = m => {
+      try {
+        return readyToTurnIn(m, t => count(bag, t));
+      } catch {
+        return false;
+      }
+    };
+    let body =
+      `<div class="rpg-head"><h2>Contracts</h2><span class="rpg-kicker">${board.active.length} en curso · día ${sim.day}</span><button class="rpg-close" data-a="close">×</button></div>`;
+    if (!board.active.length)
+      body += `<div class="rpg-dim">Sin contratos. Habla con SORA (entregas/comercio) o KELL (nivel 2+: patrullas/correo). Pulsa J para cerrar.</div>`;
+    for (const m of board.active) {
+      const isReady = ready(m);
+      body +=
+        `<div class="rpg-item"><span>${m.title}<br><small class="rpg-dim">${m.giver} · ${missionProgress(m)} · +${m.reward.credits}c · +${m.reward.xp} XP${
+          isReady ? ' · <b>LISTO: vuelve a ' + (m.objective.to || m.giver) + '</b>' : ''
+        }</small></span><span></span><button class="rpg-btn" data-a="abandon:${m.id}">Drop</button></div>`;
+    }
+    if (board.done.length)
+      body += `<div class="rpg-section">Completadas (${board.done.length})</div><div class="rpg-dim">${board.done
+        .slice(-5)
+        .map(m => m.title)
+        .join(' · ')}</div>`;
+    body += `<div class="rpg-dim">J/Q abre/cierra · I inventario · habla con el NPC para entregar</div>`;
+    questEl.innerHTML = body;
+    questEl.querySelector('[data-a="close"]')?.addEventListener('click', closeJournal);
+    questEl.querySelectorAll('[data-a^="abandon:"]').forEach(b =>
+      b.addEventListener('click', () => {
+        const id = b.dataset.a.slice(8);
+        abandonMission(board, id);
+        clearPoiMarks(id);
+        say('contract dropped');
+        persistNow();
+        renderJournal();
+        renderTracker();
+      })
+    );
+  };
+  const renderTracker = () => {
+    if (!board.active.length) {
+      trackerEl.innerHTML = `<span class="rpg-kicker">Contracts</span><span class="rpg-dim">Sin contratos — J para ver · habla con SORA</span>`;
+      return;
+    }
+    trackerEl.innerHTML =
+      `<span class="rpg-kicker">Contracts (${board.active.length}) [J]</span>` +
+      board.active
+        .slice(0, 4)
+        .map(m => {
+          let ok = false;
+          try {
+            ok = readyToTurnIn(m, t => count(bag, t));
+          } catch {}
+          return `<span>${ok ? '✔ ' : '· '}${m.title} <small class="rpg-dim">— ${missionProgress(m)}</small></span>`;
+        })
+        .join('');
+  };
+  const refreshMissionsUI = () => {
+    if (journalOpen) renderJournal();
+    renderTracker();
+  };
+  const openJournal = () => {
+    clearKeys();
+    if (invOpen) closeInv();
+    if (talkingTo) closeDialog();
+    journalOpen = true;
+    questEl.removeAttribute('hidden');
+    renderJournal();
+    if (document.exitPointerLock) document.exitPointerLock();
+  };
+  const closeJournal = () => {
+    clearKeys();
+    journalOpen = false;
+    questEl.setAttribute('hidden', '');
   };
 
   const findTarget = () => {
@@ -665,8 +1005,70 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
 
   const closeDialog = () => {
+    clearKeys();
     talkingTo = null;
     dialog.setAttribute('hidden', '');
+  };
+
+  const offersCtx = npc => ({
+    seed,
+    day: sim.day,
+    side,
+    giver: npc.name,
+    level: player.level,
+    repScore: f => scoreOf(reps, f),
+    atWar: warNow()
+  });
+
+  const renderContracts = npc => {
+    const ctx = offersCtx(npc);
+    shownOffers = generateOffers(ctx, 3);
+    const locked = lockedOffers(npc.name);
+    const desc = m => {
+      const o = m.objective;
+      if (o.type === 'deliver') return `deliver ${o.qty}x ${labelOf(o.item)}`;
+      if (o.type === 'courier') return o.pickedUp ? 'return to ' + o.to : 'fetch the cache';
+      if (o.type === 'visit') return `${o.spots.filter(s => s.done).length}/${o.spots.length} waypoints`;
+      if (o.type === 'profit') return `earn ${o.amount}c trading (${o.earned || 0})`;
+      return '';
+    };
+    let body =
+      `<div class="rpg-h2">Contracts <span class="rpg-kicker">day ${sim.day} · ${npc.name}</span></div>` +
+      `<div class="rpg-dim">El tablón cambia cada día. Los contratos aceptados no caducan.</div>`;
+    const available = shownOffers.filter(m => !board.active.some(a => a.id === m.id));
+    if (!available.length)
+      body += `<div class="rpg-dim">No contracts right now — check back tomorrow or raise your level/standing.</div>`;
+    for (const m of available) {
+      const i = shownOffers.indexOf(m);
+      body += `<div class="rpg-item"><span>${m.title}<br><small class="rpg-dim">${desc(m)} · +${m.reward.credits}c · +${m.reward.xp} XP</small></span><span></span><button class="rpg-btn" data-a="take:${i}">Take</button></div>`;
+    }
+    for (const m of locked)
+      body += `<div class="rpg-item"><span>${m.title}<br><small class="rpg-dim">${m.locked}</small></span><span></span><span></span></div>`;
+    const mine = board.active.filter(m => m.giver === npc.name);
+    if (mine.length)
+      body +=
+        `<div class="rpg-section">Active (${mine.length})</div>` +
+        mine.map(m => `<div class="rpg-row"><span>${m.title}</span><small class="rpg-dim">${desc(m)}</small></div>`).join('');
+    body += `<div class="rpg-actions"><button class="rpg-btn" data-a="back">Back</button></div>`;
+    dialog.innerHTML = body;
+    dialog.querySelectorAll('button').forEach(b =>
+      b.addEventListener('click', () => {
+        const a = b.dataset.a;
+        if (a === 'back') return renderDialog(npc);
+        if (a?.startsWith('take:')) {
+          const offer = shownOffers[parseInt(a.slice(5), 10)];
+          if (!offer) return;
+          if (board.active.some(x => x.id === offer.id)) return renderContracts(npc);
+          const m = acceptOffered(board, offer);
+          spawnPoiMarks(m);
+          say(`contract accepted: ${m.title}`);
+          persistNow();
+          if (invOpen) renderInv();
+          refreshMissionsUI();
+          return renderContracts(npc);
+        }
+      })
+    );
   };
 
   const renderDialog = npc => {
@@ -684,12 +1086,43 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       body += `<div class="rpg-say">"Storm's coming. Stick to the flats, off-worlder."</div>`;
       body += `<div class="rpg-actions"><button class="rpg-btn" data-a="greet">Ask about the area</button></div>`;
     }
-    body += `<div class="rpg-actions"><button class="rpg-btn" data-a="bye">Leave [Esc]</button></div>`;
+    const active = board.active.filter(m => m.giver === npc.name);
+    const ready = active.filter(m => readyToTurnIn(m, t => count(bag, t)));
+    for (const m of ready)
+      body += `<div class="rpg-actions"><button class="rpg-btn" data-a="turnin:${m.id}">Turn in: ${m.title}</button></div>`;
+    body += `<div class="rpg-actions"><button class="rpg-btn" data-a="contracts">Contracts (${active.length} active)</button><button class="rpg-btn" data-a="bye">Leave [Esc]</button></div>`;
     dialog.innerHTML = body;
     dialog.querySelectorAll('button').forEach(b =>
       b.addEventListener('click', () => {
         const a = b.dataset.a;
         if (a === 'bye') return closeDialog();
+        if (a === 'contracts') return renderContracts(npc);
+        if (a === 'back') return renderDialog(npc);
+        if (a.startsWith('take:')) {
+          const offer = shownOffers[parseInt(a.slice(5), 10)];
+          if (!offer) return;
+          const m = acceptOffered(board, offer);
+          spawnPoiMarks(m);
+          say(`contract accepted: ${m.title}`);
+          persistNow();
+          if (invOpen) renderInv();
+          return renderContracts(npc);
+        }
+        if (a.startsWith('turnin:')) {
+          const m = board.active.find(x => x.id === a.slice(7));
+          if (!m || !readyToTurnIn(m, t => count(bag, t))) return say('not ready yet');
+          if (m.objective.type === 'deliver') remove(bag, m.objective.item, m.objective.qty);
+          const r = grantReward(m, player, { addCredits, gainXp }, reps, { adjust });
+          completeMission(board, m);
+          clearPoiMarks(m.id);
+          toast(
+            `<b>Contract complete</b><br>${m.title}<br><span class="rpg-dim">+${r.credits}c · +${r.xp} XP${r.leveled ? ` · LEVEL ${player.level}!` : ''} — saved</span>`
+          );
+          persistNow();
+          if (invOpen) renderInv();
+          refreshMissionsUI();
+          return renderDialog(npc);
+        }
         try {
           if (a === 'sell-ore' || a === 'sell-scrap') {
             const type = a === 'sell-ore' ? 'RPG_ITEM_ORE' : 'RPG_ITEM_SCRAP';
@@ -698,6 +1131,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
             gainXp(player, 5);
             adjust(reps, SETTLERS, 1);
             say(`sold for ${r.total}c`);
+            for (const done of noteTrade(board, r.total)) completeContract(done, 'trade');
             persistNow();
             return renderDialog(npc);
           }
@@ -726,6 +1160,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
 
   const openDialog = npc => {
+    clearKeys();
+    if (journalOpen) closeJournal();
     talkingTo = npc;
     closeInv();
     dialog.removeAttribute('hidden');
@@ -735,16 +1171,38 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   const labelOf = item =>
     item === 'RPG_ITEM_ORE' ? 'Raw ore' : item === 'RPG_ITEM_SCRAP' ? 'Salvage scrap' : item === 'RPG_ITEM_RATION' ? 'Field ration' : item;
+  const completeContract = (m, how) => {
+    const r = grantReward(m, player, { addCredits, gainXp }, reps, { adjust });
+    completeMission(board, m);
+    clearPoiMarks(m.id);
+    toast(
+      '<b>Contract complete</b><br>' +
+        m.title +
+        '<br><span class="rpg-dim">+' +
+        r.credits +
+        'c &middot; +' +
+        r.xp +
+        ' XP' +
+        (r.leveled ? ' &middot; LEVEL ' + player.level + '!' : '') +
+        ' &mdash; saved</span>'
+    );
+    persistNow();
+    if (invOpen) renderInv();
+    if (talkingTo) renderDialog(talkingTo);
+    refreshMissionsUI();
+  };
   const collectPickup = p => {
     p.taken = true;
     scene.remove(p.mesh);
     add(bag, p.item, p.n);
+    for (const done of notePickup(board, p.item, p.n)) completeContract(done, 'pickup');
     const gained = gainXp(player, 5);
     toast(
       `<b>Picked up</b><br>${labelOf(p.item)} ×${p.n}<br><span class="rpg-dim">+5 XP${gained ? ` · LEVEL ${player.level}!` : ''} — saved</span>`
     );
     persistNow();
     if (invOpen) renderInv();
+    refreshMissionsUI();
   };
 
   const useRation = () => {
@@ -850,10 +1308,12 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       fpsAt = now;
     }
 
-    // Camera-relative planar movement (same convention as shooter.js pilotStep).
-    const fwd = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-    const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    const wantSprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    // Sin movimiento mientras se habla o se mira el inventario/diario: evita
+    // que el avatar siga andando detrás del diálogo con una tecla atascada.
+    const uiOpen = talkingTo || invOpen || journalOpen;
+    const fwd = uiOpen ? 0 : (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+    const strafe = uiOpen ? 0 : (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    const wantSprint = !uiOpen && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
     const moving = fwd !== 0 || strafe !== 0;
     const sprinting = wantSprint && moving && spendEnergy(player, SPRINT_DRAIN * dt);
     if (!sprinting) restoreEnergy(player, ENERGY_REGEN * dt);
@@ -864,7 +1324,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
     // Gravity + ground clamp via the same query the battles use.
     const groundZ = heightAt(queryH, pos.x, pos.y);
-    if (keys.has('Space') && pos.z <= groundZ + 0.5 && spendEnergy(player, JUMP_COST)) vy = JUMP_VEL;
+    if (!uiOpen && keys.has('Space') && pos.z <= groundZ + 0.5 && spendEnergy(player, JUMP_COST)) vy = JUMP_VEL;
     vy -= GRAVITY * dt;
     pos.z = Math.max(groundZ, pos.z + vy * dt);
     if (pos.z === groundZ) vy = 0;
@@ -904,15 +1364,43 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       persistNow();
       if (talkingTo) renderDialog(talkingTo);
       if (invOpen) renderInv();
+      refreshMissionsUI();
+    }
+    // Los nodos se regeneran en el sitio para que siempre haya algo que farmear.
+    tick.respawn ??= 0;
+    tick.respawn += dt;
+    if (tick.respawn >= 25) {
+      tick.respawn = 0;
+      const taken = cast.pickups.filter(p => p.taken);
+      if (taken.length) {
+        const p = taken[0];
+        p.taken = false;
+        p.mesh.position.set(p.x, p.y, heightAt(queryH, p.x, p.y) + 6);
+        scene.add(p.mesh);
+        persistNow();
+      }
     }
 
     const s = surfaceAt(queryS, pos.x, pos.y);
-    const target = talkingTo ? null : findTarget();
+    // HITO 7 live tracking: waypoints, POI spin. Los contratos no expiran.
+    for (const done of noteVisit(board, pos.x, pos.y)) {
+      completeContract(done, 'visit');
+    }
+    let journalDirty = false;
+    for (const m of noteCourier(board, pos.x, pos.y)) {
+      clearPoiMarks(m.id);
+      toast('<b>Cache secured</b><br>return to ' + m.objective.to);
+      persistNow();
+      journalDirty = true;
+    }
+    if (journalDirty) refreshMissionsUI();
+    for (const b of poiSpinners) b.rotation.y += dt * 1.5;
+    const target = uiOpen ? null : findTarget();
     // Hold-to-confirm: E acts on the target, R eats a ration. The ring
     // fills over HOLD_TIME; releasing early (or walking away) cancels.
-    const eDown = keys.has('KeyE');
-    const rDown = keys.has('KeyR');
-    const want = !talkingTo && eDown && target ? 'E' : !talkingTo && rDown && count(bag, 'RPG_ITEM_RATION') > 0 ? 'R' : null;
+    const eDown = !uiOpen && keys.has('KeyE');
+    const rDown = !uiOpen && keys.has('KeyR');
+    const want = eDown && target ? 'E' : rDown && count(bag, 'RPG_ITEM_RATION') > 0 ? 'R' : null;
     if (want && holdArmed) {
       if (holdKey !== want) {
         holdKey = want;
@@ -931,7 +1419,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       if (!eDown && !rDown) holdArmed = true;
     }
     const ringLetter = want || (target ? 'E' : null);
-    if (!talkingTo && ringLetter) {
+    if (!uiOpen && ringLetter) {
       // Anchor the ring above the avatar's head in screen space. The anchor
       // sits just over head height: any higher falls outside the frame at
       // chase-camera distance (verified: +96 lands at NDC y=1.21, offscreen).
@@ -958,11 +1446,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     ring.dataset.dbg = `tgt=${target ? target.kind + ':' + (target.ref.name || target.ref.id) : '-'} z=${ringPos.z.toFixed(2)} disp=${ring.style.display}`;
     const prompt = talkingTo
       ? ' [Esc] leave'
-      : target
-        ? target.kind === 'npc'
-          ? ` hold [E] talk to ${target.ref.name}`
-          : ' hold [E] pick up'
-        : '';
+      : journalOpen
+        ? ' [J] close contracts'
+        : invOpen
+          ? ' [I] close'
+          : target
+            ? target.kind === 'npc'
+              ? ` hold [E] talk to ${target.ref.name}`
+              : ' hold [E] pick up'
+            : '';
     hudLine.textContent =
       `x=${Math.round(pos.x)} y=${Math.round(pos.y)} z=${Math.round(pos.z)} surface=${SURFACES[s] ?? s} fps=${fps}` +
       ` hp=${Math.round(player.health)} en=${Math.round(player.energy)} cr=${player.credits} L${player.level}` +
@@ -1019,8 +1511,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       renderer.clearDepth();
     }
     renderer.render(scene, camera);
+    try {
+      drawRadar();
+    } catch {}
   };
   requestAnimationFrame(tick);
+  renderTracker();
+  try {
+    drawRadar();
+  } catch {}
 
   return {
     terrain,
@@ -1031,16 +1530,27 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       dead = true;
       closeDialog();
       closeInv();
+      try {
+        closeJournal();
+      } catch {}
       removeEventListener('resize', onResize);
       removeEventListener('keydown', kd);
       removeEventListener('keyup', ku);
+      removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVis);
       removeEventListener('mousemove', onMouse);
       renderer.domElement.removeEventListener('click', onClick);
       hud.remove();
       dialog.remove();
       ring.remove();
       invEl.remove();
+      try {
+        questEl.remove();
+        trackerEl.remove();
+        radarEl.remove();
+      } catch {}
       toastEl.remove();
+      scene.remove(poiRoots);
       rpgHud.remove();
       clearTimeout(toastTimer);
       lighting.shadowOn.value = 0;

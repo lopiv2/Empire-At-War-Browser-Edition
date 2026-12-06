@@ -111,6 +111,14 @@ Objetivo: galaxia que vive sola.
 
 ## HITO 7 — Misiones procedurales
 
+> Status 2026-12-06: implemented and user-verified in browser
+> (`public/js/rpg/missions/templates|gen|tracker.js`, board + POIs + turn-ins
+> in `world.js`, `tools/test-rpg-hito7.mjs`).
+> Scope note: single-objective contracts completable on foot (gather, courier,
+> patrol, profit, war effort) generated from live state (level, standing,
+> wars, market deficits); assault/escort/bounty are shown locked until
+> HITO 8 brings travel + combat.
+
 Objetivo: contratos coherentes con el estado.
 
 - `missions/gen.js`: plantillas (transporte, comercio, exploración, escolta, caza, eliminación, contrabando, rescate, sabotaje, reconocimiento, minería, defensa, asalto, diplomacia) con precondiciones (facciones, relaciones, localización, economía, conflictos, reputación, política).
