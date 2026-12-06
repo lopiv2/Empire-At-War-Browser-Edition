@@ -181,21 +181,40 @@ function makePoiMarker(THREE, label, color = '#7dffb0') {
 }
 
 // Shared canvas label sprite (NPC names, POI flags).
+// If the canvas texture path fails (corrupt cached three.js, blocked canvas),
+// fall back to an untextured marker instead of killing explore.
 function makeTag(THREE, text, color = '#ffffff') {
-  const cv = document.createElement('canvas');
-  cv.width = 256;
-  cv.height = 64;
-  const g = cv.getContext('2d');
-  g.font = '700 34px monospace';
-  g.textAlign = 'center';
-  g.fillStyle = 'rgba(2,8,12,0.65)';
-  g.fillRect(0, 4, 256, 56);
-  g.fillStyle = color;
-  g.fillText(text, 128, 45);
-  const tex = new THREE.CanvasTexture(cv);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  sp.scale.set(110, 28, 1);
-  return sp;
+  try {
+    if (typeof THREE.CanvasTexture !== 'function') throw new Error('no CanvasTexture');
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 64;
+    const g = cv.getContext('2d');
+    if (!g) throw new Error('no 2d context');
+    g.font = '700 34px monospace';
+    g.textAlign = 'center';
+    g.fillStyle = 'rgba(2,8,12,0.65)';
+    g.fillRect(0, 4, 256, 56);
+    g.fillStyle = color;
+    g.fillText(text, 128, 45);
+    const tex = new THREE.CanvasTexture(cv);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.scale.set(110, 28, 1);
+    return sp;
+  } catch (e) {
+    console.warn('[explore] tag fallback for', text, '-', e.message);
+    try {
+      // SpriteMaterial accepts a CSS color string: no THREE.Color needed.
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({ color, depthTest: false, transparent: true, opacity: 0.9 })
+      );
+      sp.scale.set(40, 10, 1);
+      return sp;
+    } catch (e2) {
+      console.warn('[explore] tag skipped for', text, '-', e2.message);
+      return new THREE.Group();
+    }
+  }
 }
 
 // HITO 4 demo cast: two locals to talk to plus pickup nodes to gather.
@@ -337,6 +356,22 @@ function meshFromArrays(THREE, arrays) {
  */
 export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, container = document.body } = {}) {
   const THREE = await import('three');
+  // Integrity check: report WHICH three.js got loaded when the namespace is
+  // incomplete (stale/corrupt cache), instead of a cryptic "... is not a
+  // constructor" deep in the boot sequence.
+  {
+    const need = ['Color', 'CanvasTexture', 'CapsuleGeometry', 'BoxGeometry', 'Sprite', 'SpriteMaterial', 'Group', 'Mesh'];
+    const missing = need.filter(k => typeof THREE[k] !== 'function');
+    if (missing.length) {
+      let via = 'unknown';
+      try {
+        via = import.meta.resolve ? import.meta.resolve('three') : 'import.meta.resolve unavailable';
+      } catch (e) {
+        via = `resolve failed: ${e.message}`;
+      }
+      throw new Error(`three.js incomplete (missing ${missing.join(', ')}) loaded from ${via} — hard-reload (Ctrl+Shift+R) or clear site data`);
+    }
+  }
   const { makePlanetTerrain, CELL } = await import('./gen.js');
   const { stepPlane } = await import('./move.js');
   if (CELL !== GEN_CELL) throw new Error('gen/terrain CELL mismatch');
@@ -352,8 +387,10 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const { saveRpg, loadRpg } = await import('../rpg-core/persist.js');
   const { registerEconomyGoods, basePrice } = await import('../economy/goods.js');
   const { unitPrice, marketBuy, marketSell, stockOf } = await import('../economy/market.js');
-  const { createSim, tickSim, summarizeSim, restoreSim } = await import('../economy/simulation.js');
+  const { createSim, tickSim, summarizeSim, restoreSim, clearRaiders } = await import('../economy/simulation.js');
+  const { buildTravelState, travelWorld } = await import('../rpg-core/travel.js');
   const { generateOffers, lockedOffers } = await import('../missions/gen.js');
+  const { buildBattleUrl, readOutcome, consumeOutcome } = await import('../missions/battle-link.js');
   const {
     createBoard,
     acceptOffered,
@@ -474,8 +511,10 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   // THREE.CapsuleGeometry grows along Y, so the geometry is baked onto Z.
   const avatarGeo = new THREE.CapsuleGeometry(8, 24, 4, 12);
   avatarGeo.rotateX(Math.PI / 2);
+  const FACTION_TINTS = { Empire: 0xe0352b, Rebel: 0x4fd2ff, Underworld: 0xffb13d, Settlers: 0x6fdc73 };
   const avatar = new THREE.Mesh(avatarGeo, new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 }));
   scene.add(avatar);
+  // Galaxy-mode pilots wear their faction tint (set on restore below).
 
   const camera = new THREE.PerspectiveCamera(70, 1, 1, side * 6 + 4000);
   camera.up.set(0, 0, 1); // Z-up world: keeps the horizon level
@@ -526,10 +565,15 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   /** Flag markers for visit/courier objectives (removed on completion). */
   const spawnPoiMarks = m => {
     clearPoiMarks(m.id);
-    const spots = m.objective.type === 'visit' ? m.objective.spots : m.objective.type === 'courier' ? [m.objective] : [];
+    const spots =
+      m.objective.type === 'visit' || m.objective.type === 'assault' || m.objective.type === 'bounty'
+        ? m.objective.spots
+        : m.objective.type === 'courier'
+          ? [m.objective]
+          : [];
     const group = new THREE.Group();
     for (const s of spots) {
-      if (m.objective.type === 'visit' && s.done) continue;
+      if ((m.objective.type === 'visit' || m.objective.type === 'assault' || m.objective.type === 'bounty') && s.done) continue;
       if (m.objective.type === 'courier' && s.pickedUp) continue;
       const { group: flag, beacon } = makePoiMarker(THREE, s.label || m.title);
       flag.position.set(s.x, s.y, heightAt(queryH, s.x, s.y));
@@ -585,6 +629,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     return true;
   };
   const restored = restoreSave();
+  if (flags.faction && FACTION_TINTS[flags.faction]) avatar.material.color.setHex(FACTION_TINTS[flags.faction]);
 
   let vy = 0; // vertical velocity
   let yaw = Math.PI / 4,
@@ -598,15 +643,22 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     onKey(true, e);
     if (e.repeat) return;
     if (e.code === 'Escape') {
-      if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
+      if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+      else if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
+      else if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
       else if (invOpen) closeInv();
-      else closeDialog();
+      else if (talkingTo) closeDialog();
+      else openMenu();
     } else if (e.code === 'KeyI' && !e.repeat) {
+      if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+      if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
       if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
       if (talkingTo) closeDialog();
       if (invOpen) closeInv();
       else openInv();
     } else if ((e.code === 'KeyJ' || e.code === 'KeyQ') && !e.repeat) {
+      if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+      if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
       if (invOpen) closeInv();
       if (talkingTo) closeDialog();
       if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
@@ -650,7 +702,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
   hud.querySelector('.hint').textContent =
-    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory · J contracts';
+    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory · J contracts · Esc menu';
 
   // Bottom-right vitals: always-visible HP/EN/XP, same look as the inventory.
   const vitals = document.createElement('div');
@@ -729,7 +781,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     const s = summarize(player);
     const goods = invList(bag);
     invEl.innerHTML =
-      `<div class="rpg-head"><h2>${s.name}</h2><span class="rpg-kicker">level ${s.level}</span><button class="rpg-close" data-a="close">×</button></div>` +
+      `<div class="rpg-head"><h2>${s.name}</h2><span class="rpg-kicker">level ${s.level}${flags.faction ? ` · ${flags.faction}` : ''}${flags.profession ? ` ${flags.profession}` : ''}</span><button class="rpg-close" data-a="close">×</button></div>` +
       `<div><div class="rpg-row"><span class="rpg-kicker">HP ${s.health}/${s.maxHealth}</span></div>${bar('hp', s.health / s.maxHealth)}</div>` +
       `<div><div class="rpg-row"><span class="rpg-kicker">EN ${Math.round(s.energy)}/${s.maxEnergy}</span></div>${bar('en', s.energy / s.maxEnergy)}</div>` +
       `<div><div class="rpg-row"><span class="rpg-kicker">XP ${s.xp}/${s.xpNext ?? '—'}</span></div>${bar('xp', s.xpNext ? s.xp / s.xpNext : 1)}</div>` +
@@ -771,6 +823,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
   const openInv = () => {
     clearKeys();
+    if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+    if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
     if (journalOpen) closeJournal();
     invOpen = true;
     invEl.removeAttribute('hidden');
@@ -864,11 +918,17 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       rctx.fillRect(-3, -3, 6, 6);
       rctx.restore();
     }
+    // Landed ship (board it to open the galaxy map).
+    if (cast.ship) {
+      const { sx, sy } = radarPlot(cast.ship.x, cast.ship.y);
+      rctx.fillStyle = '#ffffff';
+      rctx.fillRect(sx - 3, sy - 3, 6, 6);
+    }
     // Objetivos de contratos activos: triángulos rojos como la referencia.
     for (const m of board.active) {
       const o = m.objective;
       if (!o) continue;
-      if (o.type === 'visit')
+      if (o.type === 'visit' || o.type === 'assault' || o.type === 'bounty')
         for (const s of o.spots) {
           if (s.done) continue;
           const { sx, sy } = radarPlot(s.x, s.y);
@@ -904,6 +964,9 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     if (o.type === 'deliver') return `${Math.min(count(bag, o.item), o.qty)}/${o.qty}x — entrégalo a ${o.to}`;
     if (o.type === 'courier') return o.pickedUp ? `vuelve con ${o.to}` : 'encuentra el alijo';
     if (o.type === 'visit') return `${o.spots.filter(x => x.done).length}/${o.spots.length} puntos`;
+    if (o.type === 'assault') return `${(o.spots || []).filter(x => x.done).length}/${(o.spots || []).length} campamentos`;
+    if (o.type === 'bounty')
+      return `${(o.spots || []).filter(x => x.done).length}/${(o.spots || []).length} muster${o.battleWon ? ' · won — turn in' : ' · deploy [J]'}`;
     if (o.type === 'profit') return `${o.earned || 0}/${o.amount}c comerciados`;
     return '';
   };
@@ -918,13 +981,13 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     let body =
       `<div class="rpg-head"><h2>Contracts</h2><span class="rpg-kicker">${board.active.length} en curso · día ${sim.day}</span><button class="rpg-close" data-a="close">×</button></div>`;
     if (!board.active.length)
-      body += `<div class="rpg-dim">Sin contratos. Habla con SORA (entregas/comercio) o KELL (nivel 2+: patrullas/correo). Pulsa J para cerrar.</div>`;
+      body += `<div class="rpg-dim">Sin contratos. Habla con SORA (entregas/comercio) o KELL (nivel 2+: patrullas/correo/asalto, nivel 3+: caza). Pulsa J para cerrar.</div>`;
     for (const m of board.active) {
       const isReady = ready(m);
       body +=
         `<div class="rpg-item"><span>${m.title}<br><small class="rpg-dim">${m.giver} · ${missionProgress(m)} · +${m.reward.credits}c · +${m.reward.xp} XP${
           isReady ? ' · <b>LISTO: vuelve a ' + (m.objective.to || m.giver) + '</b>' : ''
-        }</small></span><span></span><button class="rpg-btn" data-a="abandon:${m.id}">Drop</button></div>`;
+        }</small></span>${m.objective?.type === 'bounty' ? `<button class="rpg-btn" data-a="deploy:${m.id}">Deploy</button>` : '<span></span>'}<button class="rpg-btn" data-a="abandon:${m.id}">Drop</button></div>`;
     }
     if (board.done.length)
       body += `<div class="rpg-section">Completadas (${board.done.length})</div><div class="rpg-dim">${board.done
@@ -934,6 +997,13 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     body += `<div class="rpg-dim">J/Q abre/cierra · I inventario · habla con el NPC para entregar</div>`;
     questEl.innerHTML = body;
     questEl.querySelector('[data-a="close"]')?.addEventListener('click', closeJournal);
+    questEl.querySelectorAll('[data-a^="deploy:"]').forEach(b =>
+      b.addEventListener('click', () => {
+        const m = board.active.find(x => x.id === b.dataset.a.slice(7));
+        if (!m) return;
+        deployToBattle(m);
+      })
+    );
     questEl.querySelectorAll('[data-a^="abandon:"]').forEach(b =>
       b.addEventListener('click', () => {
         const id = b.dataset.a.slice(8);
@@ -970,6 +1040,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
   const openJournal = () => {
     clearKeys();
+    if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+    if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
     if (invOpen) closeInv();
     if (talkingTo) closeDialog();
     journalOpen = true;
@@ -981,6 +1053,215 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     clearKeys();
     journalOpen = false;
     questEl.setAttribute('hidden', '');
+  };
+
+  // Menú ingame (Esc sin paneles): pausa y vuelta al menú principal.
+  let menuOpen = false;
+  const menuEl = document.createElement('div');
+  menuEl.id = 'rpgMenu';
+  menuEl.className = 'rpg-panel';
+  menuEl.setAttribute('hidden', '');
+  rpgHud.appendChild(menuEl);
+  const renderMenu = () => {
+    menuEl.innerHTML =
+      `<div class="rpg-h2">Paused — Galaxy RPG</div>` +
+      `<div class="rpg-dim">${player.name || 'Pilot'}${flags.faction ? ` · ${flags.faction}` : ''}${flags.profession ? ` ${flags.profession}` : ''} · seed ${seed} ${biome} · day ${sim.day}</div>` +
+      `<div class="rpg-dim">Progress autosaves as you play.</div>` +
+      `<div class="rpg-actions"><button class="rpg-btn" data-a="resume">Resume [Esc]</button>` +
+      `<button class="rpg-btn" data-a="main">Main menu</button></div>`;
+    menuEl.querySelector('[data-a="resume"]')?.addEventListener('click', closeMenu);
+    menuEl.querySelector('[data-a="main"]')?.addEventListener('click', () => {
+      try {
+        persistNow();
+      } catch {}
+      location.href = 'play.html';
+    });
+  };
+  const openMenu = () => {
+    clearKeys();
+    if (typeof travelOpen !== 'undefined' && travelOpen) closeTravel();
+    if (invOpen) closeInv();
+    if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
+    if (talkingTo) closeDialog();
+    menuOpen = true;
+    renderMenu();
+    menuEl.removeAttribute('hidden');
+    if (document.exitPointerLock) document.exitPointerLock();
+  };
+  const closeMenu = () => {
+    clearKeys();
+    menuOpen = false;
+    menuEl.setAttribute('hidden', '');
+  };
+
+  // Landed ship: the exact ALO fighter picked at creation, parked by the
+  // spawn. Board it (E) to open the galaxy map and travel. The placeholder
+  // hull shows until the real model arrives (or stays when no game data).
+  const SHIP_DX = -150;
+  const SHIP_DY = -90;
+  const SHIP_SIZE = 55; // target length in world units, whatever the authoring scale
+  const spawnShip = () => {
+    if (cast.ship) scene.remove(cast.ship.group);
+    const type = flags.ship || 'Light shuttle';
+    const x = Math.min(side, Math.max(0, side / 2 + SHIP_DX));
+    const y = Math.min(side, Math.max(0, side / 2 + SHIP_DY));
+    const group = new THREE.Group();
+    const hull = new THREE.Mesh(
+      new THREE.BoxGeometry(34, 16, 8),
+      new THREE.MeshStandardMaterial({ color: 0x4a5258, roughness: 0.55, metalness: 0.35 })
+    );
+    hull.position.z = 8;
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(34.5, 4, 2),
+      new THREE.MeshStandardMaterial({ color: 0x9be7ff, emissive: 0x1a3a44, roughness: 0.4 })
+    );
+    stripe.position.z = 11;
+    const tag = makeTag(THREE, type, '#9be7ff');
+    tag.position.z = 40;
+    group.add(hull, stripe, tag);
+    group.position.set(x, y, heightAt(queryH, x, y));
+    scene.add(group);
+    cast.ship = { type, x, y, group, placeholders: [hull, stripe] };
+    if (flags.ship) loadShipModel(flags.ship, group);
+  };
+  /** Swap the placeholder hull for the real ALO model of the deed ship. */
+  const loadShipModel = async (typeName, group) => {
+    try {
+      const [{ db, loadGameData }, { loadModel }] = await Promise.all([
+        import('../../gamedata.js'),
+        import('../../model.js')
+      ]);
+      dbReady ||= loadGameData(() => {});
+      await dbReady;
+      if (dead || !cast.ship || cast.ship.group !== group) return;
+      let t = null;
+      try {
+        t = db.type(typeName);
+      } catch {
+        t = null;
+      }
+      if (!t) return; // unknown to this data: honest placeholder stays
+      try {
+        const members = t.list('Squadron_Units');
+        if (members.length && db.type(members[0])) t = db.type(members[0]);
+      } catch {}
+      let file = '';
+      try {
+        file = t.str('Space_Model_Name') || t.str('Land_Model_Name') || '';
+      } catch {
+        file = '';
+      }
+      if (!file.trim()) return;
+      const inst = await loadModel(file.trim()).catch(() => null);
+      if (!inst || dead || !cast.ship || cast.ship.group !== group) return;
+      const size = new THREE.Box3().setFromObject(inst.root).getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      inst.root.scale.multiplyScalar(SHIP_SIZE / maxDim);
+      const grown = new THREE.Box3().setFromObject(inst.root);
+      inst.root.position.z -= grown.min.z; // wheels down on the dirt
+      for (const o of cast.ship.placeholders || []) o.visible = false;
+      group.add(inst.root);
+      cast.ship.model = inst.root;
+    } catch {}
+  };
+
+  // Galaxy map (boarded ship): real planets from the game data when mounted,
+  // plus manual coordinates. Travel keeps the pilot and drops planet-bound
+  // contracts, so it is blocked while any contract is active.
+  let travelOpen = false;
+  const travelEl = document.createElement('div');
+  travelEl.id = 'rpgTravel';
+  travelEl.className = 'rpg-panel';
+  travelEl.setAttribute('hidden', '');
+  rpgHud.appendChild(travelEl);
+  const doTravel = (destSeed, destBiome) => {
+    if (board.active.length) {
+      say('turn in or drop your contracts first [J] — they belong to this planet');
+      return;
+    }
+    let state = null;
+    try {
+      state = buildTravelState(
+        {
+          player: summarize(player),
+          inventory: { items: { ...bag.items } },
+          reputations: { ...reps },
+          properties: deeds.map(d => ({ ...d })),
+          flags: { ...flags },
+          missions: { done: board.done.map(m => ({ ...m })) }
+        },
+        destSeed,
+        destBiome
+      );
+    } catch (e) {
+      say(`cannot travel: ${e.message}`);
+      return;
+    }
+    persistNow();
+    const r = saveRpg('explore', state);
+    if (!r.ok) {
+      say(`cannot travel: ${r.reason}`);
+      return;
+    }
+    location.href = `rpg.html?planet=${destSeed}&biome=${destBiome}&n=${n}`;
+  };
+  const renderTravel = async () => {
+    const shipName = cast.ship?.type || 'ship';
+    travelEl.innerHTML =
+      `<div class="rpg-h2">Galaxy map <span class="rpg-kicker">aboard ${shipName}</span></div>` +
+      `<div class="rpg-dim">Travel keeps pilot, cargo, standing and ship. Contracts stay on this planet${board.active.length ? ` — <b>${board.active.length} active: turn in or drop first</b>` : ''}.</div>` +
+      `<div data-dests><div class="rpg-dim">reading star charts…</div></div>` +
+      `<div class="rpg-section">Manual coordinates</div>` +
+      `<div class="rpg-row"><span>Seed <input data-tseed type="number" value="${seed}" style="width:90px;background:#020608;border:1px solid rgba(195,171,2,.4);color:#fdf8d4;padding:4px 6px;font:inherit"></span>` +
+      `<span>Biome <select data-tbiome style="background:#020608;border:1px solid rgba(195,171,2,.4);color:#fdf8d4;padding:4px 6px;font:inherit"><option value="arid">arid</option><option value="snow">snow</option></select>` +
+      `<button class="rpg-btn" data-a="go-custom">Travel</button></span></div>` +
+      `<div class="rpg-actions"><button class="rpg-btn" data-a="back">Back [Esc]</button></div>`;
+    const destBox = travelEl.querySelector('[data-dests]');
+    travelEl.querySelector('[data-a="back"]')?.addEventListener('click', closeTravel);
+    travelEl.querySelector('[data-a="go-custom"]')?.addEventListener('click', () => {
+      const s = parseInt(travelEl.querySelector('[data-tseed]').value, 10);
+      const b = travelEl.querySelector('[data-tbiome]').value;
+      if (!Number.isInteger(s)) return say('pick a numeric seed');
+      doTravel(s, b);
+    });
+    try {
+      const { loadGalaxyData } = await import('../galaxy-sim/data.js');
+      const data = await loadGalaxyData();
+      const worlds = data.planets.map(travelWorld);
+      destBox.innerHTML =
+        `<div class="rpg-section">Known worlds (${worlds.length})</div>` +
+        worlds
+          .map(
+            (w, i) =>
+              `<div class="rpg-item"><span>${w.name}<br><small class="rpg-dim">${w.terrain} · lands as ${w.biome} · seed ${w.seed}</small></span><span></span><button class="rpg-btn" data-a="go:${i}">Travel</button></div>`
+          )
+          .join('');
+      destBox.querySelectorAll('[data-a^="go:"]').forEach(btn =>
+        btn.addEventListener('click', () => {
+          const w = worlds[parseInt(btn.dataset.a.slice(3), 10)];
+          if (w) doTravel(w.seed, w.biome);
+        })
+      );
+    } catch (e) {
+      destBox.innerHTML = `<div class="rpg-dim">No star charts (mount the game) — use manual coordinates below.</div>`;
+    }
+    if (travelEl.hasAttribute('hidden')) return; // closed while charts loaded
+  };
+  const openTravel = () => {
+    clearKeys();
+    if (invOpen) closeInv();
+    if (typeof journalOpen !== 'undefined' && journalOpen) closeJournal();
+    if (talkingTo) closeDialog();
+    if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
+    travelOpen = true;
+    travelEl.removeAttribute('hidden');
+    renderTravel();
+    if (document.exitPointerLock) document.exitPointerLock();
+  };
+  const closeTravel = () => {
+    clearKeys();
+    travelOpen = false;
+    travelEl.setAttribute('hidden', '');
   };
 
   const findTarget = () => {
@@ -999,6 +1280,13 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       if (d < bestD) {
         bestD = d;
         best = { kind: 'pickup', ref: p };
+      }
+    }
+    if (cast.ship) {
+      const d = Math.hypot(cast.ship.x - pos.x, cast.ship.y - pos.y);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'ship', ref: cast.ship };
       }
     }
     return best;
@@ -1029,6 +1317,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       if (o.type === 'deliver') return `deliver ${o.qty}x ${labelOf(o.item)}`;
       if (o.type === 'courier') return o.pickedUp ? 'return to ' + o.to : 'fetch the cache';
       if (o.type === 'visit') return `${o.spots.filter(s => s.done).length}/${o.spots.length} waypoints`;
+      if (o.type === 'assault') return `storm ${(o.spots || []).filter(s => s.done).length}/${(o.spots || []).length} camps (${o.spots?.[0]?.label || 'raiders'})`;
+      if (o.type === 'bounty') return `muster ${(o.spots || []).filter(s => s.done).length}/${(o.spots || []).length} + real battle (${o.map || 'TATOOINE'})`;
       if (o.type === 'profit') return `earn ${o.amount}c trading (${o.earned || 0})`;
       return '';
     };
@@ -1048,13 +1338,25 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     if (mine.length)
       body +=
         `<div class="rpg-section">Active (${mine.length})</div>` +
-        mine.map(m => `<div class="rpg-row"><span>${m.title}</span><small class="rpg-dim">${desc(m)}</small></div>`).join('');
+        mine
+          .map(
+            m =>
+              `<div class="rpg-row"><span>${m.title}</span><small class="rpg-dim">${desc(m)}</small>${
+                m.objective?.type === 'bounty' ? `<button class="rpg-btn" data-a="deploy:${m.id}">Deploy</button>` : ''
+              }</div>`
+          )
+          .join('');
     body += `<div class="rpg-actions"><button class="rpg-btn" data-a="back">Back</button></div>`;
     dialog.innerHTML = body;
     dialog.querySelectorAll('button').forEach(b =>
       b.addEventListener('click', () => {
         const a = b.dataset.a;
         if (a === 'back') return renderDialog(npc);
+        if (a?.startsWith('deploy:')) {
+          const m = board.active.find(x => x.id === a.slice(7));
+          if (!m) return;
+          return deployToBattle(m);
+        }
         if (a?.startsWith('take:')) {
           const offer = shownOffers[parseInt(a.slice(5), 10)];
           if (!offer) return;
@@ -1111,6 +1413,10 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         if (a.startsWith('turnin:')) {
           const m = board.active.find(x => x.id === a.slice(7));
           if (!m || !readyToTurnIn(m, t => count(bag, t))) return say('not ready yet');
+          if (m.objective?.type === 'bounty') {
+            completeContract(m, 'battle');
+            return renderDialog(npc);
+          }
           if (m.objective.type === 'deliver') remove(bag, m.objective.item, m.objective.qty);
           const r = grantReward(m, player, { addCredits, gainXp }, reps, { adjust });
           completeMission(board, m);
@@ -1161,6 +1467,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   const openDialog = npc => {
     clearKeys();
+    if (travelOpen) closeTravel();
+    if (typeof menuOpen !== 'undefined' && menuOpen) closeMenu();
     if (journalOpen) closeJournal();
     talkingTo = npc;
     closeInv();
@@ -1175,6 +1483,11 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     const r = grantReward(m, player, { addCredits, gainXp }, reps, { adjust });
     completeMission(board, m);
     clearPoiMarks(m.id);
+    let extra = '';
+    if (m.objective?.type === 'assault' || m.objective?.type === 'bounty') {
+      const relief = clearRaiders(sim);
+      extra = `<br><span class="rpg-dim">${m.objective.type === 'bounty' ? 'Bounty claimed' : 'Camp cleared'} — Post restocked +${relief.ration} rations +${relief.ore} ore</span>`;
+    }
     toast(
       '<b>Contract complete</b><br>' +
         m.title +
@@ -1184,12 +1497,54 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         r.xp +
         ' XP' +
         (r.leveled ? ' &middot; LEVEL ' + player.level + '!' : '') +
-        ' &mdash; saved</span>'
+        ' &mdash; saved</span>' +
+        extra
     );
     persistNow();
     if (invOpen) renderInv();
     if (talkingTo) renderDialog(talkingTo);
     refreshMissionsUI();
+  };
+  const deployToBattle = m => {
+    persistNow();
+    say('deploying to battle — good hunting');
+    const returnUrl = `rpg.html?planet=${seed}&biome=${biome}&n=${n}`;
+    location.href = buildBattleUrl(m, returnUrl);
+  };
+  /** Resolve bounties whose real battle finished (outcome via localStorage). */
+  const checkBattleOutcomes = () => {
+    let changed = false;
+    let store = null;
+    try {
+      store = globalThis.localStorage;
+      if (!store) return false;
+    } catch {
+      return false;
+    }
+    for (const key of Object.keys(store)) {
+      if (!key.startsWith('swr-rpg-battle:')) continue;
+      const id = key.slice('swr-rpg-battle:'.length);
+      const m = board.active.find(x => x.id === id);
+      const out = readOutcome(store, id);
+      if (!m) {
+        if (out) consumeOutcome(store, id); // stale record: mission gone
+        continue;
+      }
+      if (m.objective?.type !== 'bounty' || !out) continue;
+      consumeOutcome(store, id);
+      if (out.won) {
+        m.objective.battleWon = true;
+        completeContract(m, 'battle');
+      } else {
+        toast(
+          `<b>Bounty failed</b><br>${m.title}<br><span class="rpg-dim">The target escaped — redeploy from [J] when ready</span>`
+        );
+        persistNow();
+      }
+      changed = true;
+    }
+    if (changed) refreshMissionsUI();
+    return changed;
   };
   const collectPickup = p => {
     p.taken = true;
@@ -1214,6 +1569,17 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
 
   if (restored) say('save loaded — welcome back');
+  spawnShip(); // your fighter, parked by the landing zone
+  // A battle launched from a bounty returns here via fresh page load.
+  checkBattleOutcomes();
+  const onVisBattle = () => {
+    if (!document.hidden) {
+      try {
+        checkBattleOutcomes();
+      } catch {}
+    }
+  };
+  document.addEventListener('visibilitychange', onVisBattle);
 
   let frames = 0,
     fpsAt = performance.now(),
@@ -1310,7 +1676,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
     // Sin movimiento mientras se habla o se mira el inventario/diario: evita
     // que el avatar siga andando detrás del diálogo con una tecla atascada.
-    const uiOpen = talkingTo || invOpen || journalOpen;
+    const uiOpen = talkingTo || invOpen || journalOpen || menuOpen || travelOpen;
     const fwd = uiOpen ? 0 : (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     const strafe = uiOpen ? 0 : (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
     const wantSprint = !uiOpen && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
@@ -1410,6 +1776,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         holdArmed = false; // require release before the next charge
         if (want === 'E') {
           if (target.kind === 'npc') openDialog(target.ref);
+          else if (target.kind === 'ship') openTravel(target.ref);
           else collectPickup(target.ref);
         } else useRation();
       }
@@ -1435,7 +1802,9 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         ringLabel.textContent = target
           ? target.kind === 'npc'
             ? `talk to ${target.ref.name}`
-            : 'pick up'
+            : target.kind === 'ship'
+              ? `board ${target.ref.type}`
+              : 'pick up'
           : want === 'R'
             ? 'eat ration'
             : '';
@@ -1446,15 +1815,19 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     ring.dataset.dbg = `tgt=${target ? target.kind + ':' + (target.ref.name || target.ref.id) : '-'} z=${ringPos.z.toFixed(2)} disp=${ring.style.display}`;
     const prompt = talkingTo
       ? ' [Esc] leave'
-      : journalOpen
-        ? ' [J] close contracts'
-        : invOpen
-          ? ' [I] close'
-          : target
-            ? target.kind === 'npc'
-              ? ` hold [E] talk to ${target.ref.name}`
-              : ' hold [E] pick up'
-            : '';
+      : menuOpen
+        ? ' [Esc] resume'
+        : journalOpen
+          ? ' [J] close contracts'
+          : invOpen
+            ? ' [I] close'
+            : target
+              ? target.kind === 'npc'
+                ? ` hold [E] talk to ${target.ref.name}`
+                : target.kind === 'ship'
+                  ? ` hold [E] board ${target.ref.type}`
+                  : ' hold [E] pick up'
+              : ' [Esc] menu';
     hudLine.textContent =
       `x=${Math.round(pos.x)} y=${Math.round(pos.y)} z=${Math.round(pos.z)} surface=${SURFACES[s] ?? s} fps=${fps}` +
       ` hp=${Math.round(player.health)} en=${Math.round(player.energy)} cr=${player.credits} L${player.level}` +
@@ -1533,11 +1906,18 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       try {
         closeJournal();
       } catch {}
+      try {
+        closeMenu();
+      } catch {}
+      try {
+        closeTravel();
+      } catch {}
       removeEventListener('resize', onResize);
       removeEventListener('keydown', kd);
       removeEventListener('keyup', ku);
       removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('visibilitychange', onVisBattle);
       removeEventListener('mousemove', onMouse);
       renderer.domElement.removeEventListener('click', onClick);
       hud.remove();
@@ -1548,6 +1928,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
         questEl.remove();
         trackerEl.remove();
         radarEl.remove();
+        menuEl.remove();
+        travelEl.remove();
       } catch {}
       toastEl.remove();
       scene.remove(poiRoots);

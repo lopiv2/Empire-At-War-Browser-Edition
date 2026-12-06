@@ -115,9 +115,9 @@ Objetivo: galaxia que vive sola.
 > (`public/js/rpg/missions/templates|gen|tracker.js`, board + POIs + turn-ins
 > in `world.js`, `tools/test-rpg-hito7.mjs`).
 > Scope note: single-objective contracts completable on foot (gather, courier,
-> patrol, profit, war effort) generated from live state (level, standing,
-> wars, market deficits); assault/escort/bounty are shown locked until
-> HITO 8 brings travel + combat.
+> patrol, profit, war effort, assault) plus bounties resolved in real land
+> battles, generated from live state (level, standing, wars, market deficits);
+> escort is shown locked until a later HITO 8 slice brings travel.
 
 Objetivo: contratos coherentes con el estado.
 
@@ -128,6 +128,27 @@ Objetivo: contratos coherentes con el estado.
 - Demo: 10 contratos distintos generados en 3 estados galácticos.
 
 ## HITO 8 — Integración total
+
+> Status 2026-12-06: slices 1-4 implemented, slice 4 awaiting in-browser verification
+> (slice 1: ASSAULT playable on foot via `missions/templates.js` + `tracker.js`
+> visit-flow, market relief via `clearRaiders` in `economy/simulation.js`;
+> slice 2: BOUNTY deploys to a real `play.html` land battle via
+> `missions/battle-link.js`, outcome back through localStorage, resolved on
+> return in `world.js` with `main.js` gameOver hook; slice 3: Galaxy-mode
+> button in single-player menu (`frontend.js` extraModes + `main.js`),
+> creation overlay (`rpg/galaxy-create.js`: Empire/Rebel/Underworld from the db
+> + independent Settlers on Rebel-surplus wings, `rpg-core/professions.js`:
+> Scout/Mercenary/Trader + `rpg-core/creation.js`), explore honors faction
+> tint/sheet;
+> `tools/test-rpg-hito8.mjs`, `tools/test-rpg-hito8-battle.mjs`,
+> `tools/test-rpg-hito8-galaxy.mjs`).
+> Slice 4: the picked ALO fighter parked by the landing zone (`loadShipModel`
+> resolves squadron → craft → `Space_Model_Name`, normalized to SHIP_SIZE),
+> boardable (E) into the galaxy map (`rpg-core/travel.js` + real
+> `Planets.xml` worlds with manual-coordinates fallback, pilot-preserving
+> saves, contracts stay planet-bound; `tools/test-rpg-hito8-travel.mjs`).
+> Scope note: escort still needs inter-planet travel; territorial galaxy
+> consequences + full battle launch options come in later slices.
 
 Objetivo: todo conectado.
 

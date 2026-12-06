@@ -117,13 +117,15 @@ export function mapTitle(name) {
   if (dynamicOf(name)) return dynamic.title(name);
   const h = mapHeader(name),
     s = h && h.textId ? db.text.get(h.textId.trim().toUpperCase()) : null;
-  return (
-    s ||
-    String(name)
-      .replace(/^_MP_(SPACE|LAND)_/i, '')
-      .replace(/\.TED$/i, '')
-      .replace(/_/g, ' ')
-  );
+  if (s) return s;
+  // Sin texto: limpiar el nombre de archivo. Los mapas de historia
+  // (_Space_Planet_Dantooine_01.ted) traen número de variante, que se quita;
+  // los de escaramuza (_MP_SPACE_KUAT.TED) no lo traen.
+  let base = String(name);
+  const story = /^_SPACE_PLANET_/i.test(base);
+  base = base.replace(/^_MP_(SPACE|LAND)_/i, '').replace(/^_SPACE_PLANET_/i, '').replace(/\.TED$/i, '');
+  if (story) base = base.replace(/_\d+$/, '');
+  return base.replace(/_/g, ' ');
 }
 const mapPlayerCounts = new Map();
 export function loadMapPlayers(name) {

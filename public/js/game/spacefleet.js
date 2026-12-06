@@ -137,7 +137,8 @@ export class SpaceDirector {
     // Galactic conquest battles are fought with the fleets that came: no tickets, no fighters or warships made from
     // nothing, no hangar waves. The player takes over the side's own craft, carriers and stations launch as the
     // battle's rules say, and the battle ends the usual way (retreat, or a side's fleet and station gone).
-    this.conquest = !!(this.game.setup && this.game.setup.campaign);
+    // An RPG duel (?duel) fights the same way: exactly the two spawned craft, no reinforcements.
+    this.conquest = !!((this.game.setup && (this.game.setup.campaign || this.game.setup.instant?.duel)));
     if (!this.conquest) {
       this.w.carrierGate = u => this.carrierGate(u);
       this.w.buildGate = (p, type) => this.buildGate(p, type);

@@ -29,12 +29,13 @@ function optionsColumn(def, frameBackground) {
 }
 
 export class FrontEnd {
-  constructor(game, { skirmish, instant, sandbox, leave, start, multiplayer }) {
+  constructor(game, { skirmish, instant, sandbox, galaxy, leave, start, multiplayer }) {
     this.game = game;
     this.menus = game.menus;
     this.skirmish = skirmish;
     this.instant = instant;
     this.sandbox = sandbox;
+    this.galaxy = galaxy;
     this.leave = leave;
     this.start = start;
     this.openLobbies = multiplayer;
@@ -111,11 +112,12 @@ export class FrontEnd {
     return true;
   }
 
-  // Extra single player modes this edition adds below Skirmish Battles: Instant Battle and Sandbox.
+  // Extra single player modes this edition adds below Skirmish Battles: Instant Battle, Sandbox and Galaxy (RPG).
   extraModes() {
     return [
       this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: 'Instant Battle', open: this.instant },
-      this.sandbox && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox }
+      this.sandbox && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox },
+      this.galaxy && { id: 'IDC_GALAXY_BUTTON', label: 'Galaxy mode', open: this.galaxy }
     ].filter(Boolean);
   }
 

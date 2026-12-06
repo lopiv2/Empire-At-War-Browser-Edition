@@ -91,7 +91,7 @@ import {
 } from './game/savegame.js';
 import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
-import { orderMove } from './game/orders.js';
+import { orderMove, orderAttack } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
 import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
@@ -298,6 +298,15 @@ class Game {
   constructor(setup) {
     this.setup = setup;
     this.audio = audio;
+    // HITO 8/9 RPG: el enlace de vuelta (rpgMission/rpgReturn) se captura al
+    // arrancar, no al terminar: abrir el menú con Escape hace replaceState
+    // sin query y gameOver ya no lo vería (ni resultado, ni retorno).
+    try {
+      const rq = new URLSearchParams(location.search);
+      const id = rq.get('rpgMission') || '';
+      const ret = rq.get('rpgReturn') || '';
+      if (/^M-\d+-\d+-[A-Z0-9_]+$/.test(id) && ret.startsWith('rpg.html?')) this.rpgLink = { missionId: id, returnUrl: ret };
+    } catch {}
     this.paused = false;
     this.speed = setup.net || setup.benchmark || setup.attract ? 1 : tacticalSpeed();
     this.over = false;
@@ -552,6 +561,50 @@ class Game {
     if (this.setup.instant) {
       this.instant = new InstantBattle(this, this.setup.restore ? new Map() : placeInstantBattle(world, teams, this.setup));
       world.radarAlways = true;
+      // Duelo RPG (?duel): el enemigo ataca tu caza desde el arranque. La IA
+      // estratégica aparca un caza suelto (sin economía no ve fuerza para
+      // atacar), así que el duelo no se lo deja: orden directa + noAI para
+      // que no la pise. La dogfight la lleva la IA de combate de la unidad.
+      // Vigilante: si algo (IA, director) le quita la orden, se reemite.
+      if (this.setup.instant.duel && !this.setup.restore) {
+        const game = this;
+        // Solo escuadrones: el aparato obedece al suyo y ordenar a ambos los
+        // bloquea entre sí.
+        const champion = team =>
+          [...game.world.squads, ...game.world.units].find(e => !e.dead && e.player.team === team && e.player.id >= 0 && (e.isSquad || !e.squad));
+        const hunt = () => {
+          const mine = champion(game.human.team);
+          const foe = [...game.world.squads, ...game.world.units].find(e => !e.dead && e.player.team !== game.human.team && e.player.id >= 0 && (e.isSquad || !e.squad));
+          if (!mine || !foe) return false;
+          foe.noAI = true;
+          try {
+            orderAttack([foe], mine);
+            console.log('[duel] attack order:', foe.type.name, '->', mine.type.name);
+          } catch (err) {
+            console.warn('[duel] order failed:', foe.type?.name, err.message);
+          }
+          return true;
+        };
+        hunt();
+        const watch = setInterval(() => {
+          try {
+            if (game.over || !window.game) {
+              clearInterval(watch);
+              return;
+            }
+            const mine = champion(game.human.team);
+            const foe = [...game.world.squads, ...game.world.units].find(e => !e.dead && e.player.team !== game.human.team && e.player.id >= 0 && (e.isSquad || !e.squad));
+            if (!mine || !foe) return;
+            const o = foe.order;
+            if (!(o && o.kind === 'attack' && o.target && !o.target.dead)) {
+              console.log('[duel] re-issuing attack (was %s)', o ? o.kind : 'none');
+              hunt();
+            }
+          } catch (err) {
+            console.warn('[duel] watch:', err.message);
+          }
+        }, 3000);
+      }
     }
     if (this.setup.sandbox) world.radarAlways = true;
     if (this.setup.campaign) {
@@ -767,6 +820,22 @@ class Game {
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
+    if (this.setup.instant?.duel && this.spaceShooter && !this.observer) {
+      // Duelo RPG: directo a la cabina de tu caza, estilo arcade. Si el
+      // embarque falla, queda la lista de despliegue manual.
+      try {
+        const cands = this.spaceShooter.candidates();
+        const mine = cands.find(e => !e.isHangar && !e.isSeat) || cands[0];
+        if (mine) {
+          this.spaceShooter.choose(mine, false);
+          this.spaceShooter.take(mine);
+        } else this.spaceShooter.openDeploy();
+      } catch {
+        try {
+          this.spaceShooter.openDeploy();
+        } catch {}
+      }
+    }
     if (this.spaceShooter && this.setup.shooterNet) {
       this.spaceNet = new SpaceNet(this, this.setup.shooterNet);
       this.spaceShooter.net = this.spaceNet;
@@ -1830,6 +1899,45 @@ class Game {
     }
     const won = winner === this.human.team;
     this.reportView?.finished(winner);
+    // HITO 8 slice 2: battles launched from an RPG bounty contract report back
+    // through localStorage so explore can resolve the contract on return.
+    // Only active when the URL carries rpgMission/rpgReturn (built by
+    // missions/battle-link.js); zero effect on normal battles.
+    try {
+      // El enlace se capturó al arrancar (this.rpgLink); la URL puede haber
+      // perdido la query si se abrió el menú con Escape a mitad de batalla.
+      let rpgMission = '', rpgReturn = '';
+      try {
+        const rq = new URLSearchParams(location.search);
+        rpgMission = rq.get('rpgMission') || '';
+        rpgReturn = rq.get('rpgReturn') || '';
+      } catch {}
+      if ((!/^M-\d+-\d+-[A-Z0-9_]+$/.test(rpgMission) || !rpgReturn.startsWith('rpg.html?')) && this.rpgLink) {
+        rpgMission = this.rpgLink.missionId;
+        rpgReturn = this.rpgLink.returnUrl;
+      }
+      if (/^M-\d+-\d+-[A-Z0-9_]+$/.test(rpgMission) && rpgReturn.startsWith('rpg.html?')) {
+        try {
+          localStorage.setItem(`swr-rpg-battle:${rpgMission}`, JSON.stringify({ id: rpgMission, won, when: Date.now() }));
+        } catch {}
+        const back = rpgReturn.replace(/"/g, '');
+        const duel = !!(this.setup && this.setup.instant && this.setup.instant.duel);
+        $('menuBody').insertAdjacentHTML(
+          'beforeend',
+          `<p style="margin-top:10px"><a href="${back}" style="display:inline-block;padding:8px 16px;border:1px solid #f0d64a;color:#fdf8d4;text-decoration:none">${duel ? 'Return to the galaxy map' : 'Return to contracts'} ${won ? '(victory)' : '(defeat)'}</a></p>`
+        );
+        // HITO 9 duelo: vuelta automática al mapa (10 s para leer el parte;
+        // el enlace manual era del flujo de contratos y se conserva).
+        // leaveTo salta el guardián de salida (no hay nada que guardar: el
+        // resultado ya quedó en localStorage).
+        if (duel)
+          setTimeout(() => {
+            try {
+              leaveTo(back);
+            } catch {}
+          }, 10000);
+      }
+    } catch {}
     const s = this.human.stats,
       t = this.world.time;
     $('menuTitle').textContent = won ? 'Victory' : 'Defeat';
@@ -3526,6 +3634,63 @@ async function boot() {
     launch({ ...setup, direct: true, shooterNet: { role: 'client', session: S, room, me: S.id } });
     return;
   }
+  if (params.has('duel')) {
+    const ship = (params.get('ship') || '').trim();
+    const eship = (params.get('eship') || '').trim();
+    if (!ship || !eship) {
+      showMessage('Duel needs ship and eship (?duel&ship=X-WING&eship=TIE_FIGHTER).');
+      return;
+    }
+    // HITO 9 duelo RPG (?duel&ship=X&eship=Y...): instant 1 contra 1 con las
+    // naves indicadas, sin estaciones ni construcción (placeInstantBattle las
+    // genera exactas; la IA enemiga las vuela con su lógica real). El gameOver
+    // informa por rpgMission/rpgReturn como cualquier batalla con esos params.
+    // Mapa best-effort: 1) el .ted propio del planeta aunque no esté en la
+    // lista de escaramuza (mapa de campaña: se prueba solo su cabecera y se
+    // rechaza si es terrestre), 2) coincidencia normalizada en escaramuza,
+    // 3) arena Kuat.
+    const raw = (params.get('map') || 'KUAT').trim();
+    const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const want = norm(raw);
+    const list = [...quickSpace, ...customMaps.space];
+    let mapFile = list.find(m => norm(m).includes(want)) || list.find(m => want && want.includes(norm(m))) || null;
+    if (!mapFile && /\.ted$/i.test(raw)) {
+      const hdr = await loadMapHeader(raw).catch(() => null);
+      if (hdr && hdr.kind !== 1) mapFile = raw;
+    }
+    mapFile ||= list.find(m => norm(m).includes('KUAT')) || list[0];
+    console.log('[duel] map want=%s picked=%s of %d', params.get('map'), mapFile, list.length);
+    // El duelo auto-embarca sin pasar por menús (que es donde el audio se
+    // desbloquea): el primer input de la batalla lo desbloquea, o el
+    // AudioContext nace suspendido y no suena ni un disparo.
+    const unlock = () => {
+      try {
+        audio.unlock?.();
+      } catch {}
+      removeEventListener('pointerdown', unlock, true);
+      removeEventListener('keydown', unlock, true);
+    };
+    addEventListener('pointerdown', unlock, true);
+    addEventListener('keydown', unlock, true);
+    launch({
+      mode: 'space',
+      type: 'instant',
+      direct: true,
+      mapFile,
+      credits: 0,
+      popCap: 0,
+      fog: false,
+      teamFactions: [myFaction, foeFaction],
+      players: [
+        { human: true, team: 0 },
+        { human: false, team: 1, difficulty: 'medium' }
+      ],
+      // spaceShooter: el duelo arranca en la cabina (modo arcade del creador)
+      spaceShooter: true,
+      instant: { turn: 0, duel: true, armies: [[ship], [eship]] }
+    });
+    return;
+  }
   if (params.has('autostart') || params.has('benchmark')) {
     go();
     return;
@@ -3590,10 +3755,13 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
     removeEventListener('pointerdown', unlock, true);
   };
   addEventListener('pointerdown', unlock, true);
+  const galaxy = cancel =>
+    import('./rpg/galaxy-create.js').then(m => m.openGalaxyCreate(cancel));
   const front = (game.front = new FrontEnd(game, {
     skirmish: cancel => lobby(cancel),
     instant: cancel => instant(cancel),
     sandbox: cancel => sandbox(cancel),
+    galaxy: cancel => galaxy(cancel),
     multiplayer,
     start,
     leave: () => leaveTo('index.html')

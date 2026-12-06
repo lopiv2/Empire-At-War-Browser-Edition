@@ -54,21 +54,21 @@ export function noteVisit(board, x, y) {
   const completed = [];
   for (const m of [...board.active]) {
     const o = m.objective;
-    if (!o || o.type !== 'visit') continue;
+    if (!o || (o.type !== 'visit' && o.type !== 'assault' && o.type !== 'bounty')) continue;
     let changed = false;
-    for (const s of o.spots) {
+    for (const s of o.spots || []) {
       if (!s.done && Math.hypot(s.x - x, s.y - y) < VISIT_RADIUS) {
         s.done = true;
         changed = true;
       }
     }
-    if (changed && o.spots.every(s => s.done)) completed.push(m);
+    // Bounties never auto-complete on arrival: the real battle decides.
+    if (changed && o.type !== 'bounty' && (o.spots || []).every(s => s.done)) completed.push(m);
   }
   return completed;
 }
 
-/** Courier pickups: flags the cache as secured (turn-in happens at the NPC). */
-export function noteCourier(board, x, y) {
+/** Courier pickups: flags the cache as secured (turn-in happens at the NPC). */export function noteCourier(board, x, y) {
   const grabbed = [];
   for (const m of [...board.active]) {
     const o = m.objective;
@@ -111,6 +111,8 @@ export function readyToTurnIn(m, countFn) {
   if (!o) return false;
   if (o.type === 'deliver') return countFn(o.item) >= o.qty;
   if (o.type === 'courier') return !!o.pickedUp;
+  if (o.type === 'assault') return m.status === 'active' && (o.spots || []).every(s => s.done);
+  if (o.type === 'bounty') return m.status === 'active' && (o.spots || []).every(s => s.done) && !!o.battleWon;
   return (
     m.status === 'active' && (o.type === 'visit' ? o.spots.every(s => s.done) : o.type === 'profit' ? (o.earned || 0) >= o.amount : false)
   );

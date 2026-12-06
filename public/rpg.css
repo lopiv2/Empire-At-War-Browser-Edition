@@ -339,6 +339,52 @@
   font-style: italic;
   color: var(--ink);
 }
+/* Ingame menu (Esc): pause + return to the main menu. */
+#rpgMenu {
+  position: fixed;
+  left: 50%;
+  top: 30%;
+  transform: translateX(-50%);
+  z-index: 32;
+  min-width: 300px;
+  max-width: 430px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rpgMenu[hidden] {
+  display: none;
+}
+#rpgMenu .rpg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Galaxy map (boarded ship): pick a destination planet. */
+#rpgTravel {
+  position: fixed;
+  left: 50%;
+  top: 10%;
+  transform: translateX(-50%);
+  z-index: 32;
+  width: 460px;
+  max-width: calc(100vw - 24px);
+  max-height: 78vh;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rpgTravel[hidden] {
+  display: none;
+}
+#rpgTravel .rpg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 #rpgDialog .rpg-actions {
   display: flex;
   flex-wrap: wrap;

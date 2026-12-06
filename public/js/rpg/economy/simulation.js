@@ -105,6 +105,20 @@ export function tickSim(sim, dtDays = 1) {
   return sim.day;
 }
 
+/** HITO 8 slice 1: clearing a raider camp relieves the Post.
+ * Raiders were bleeding Sora's Post dry: restock it and log the relief so the
+ * living market visibly reacts to combat contracts. Persists via summarizeSim.
+ * @returns {{ration: number, ore: number}} what was restocked. */
+export function clearRaiders(sim, { ration = 4, ore = 2 } = {}) {
+  const post = stationById(sim, 'post');
+  if (post) {
+    post.market.stocks[G('RATION')] = (post.market.stocks[G('RATION')] || 0) + ration;
+    post.market.stocks[G('ORE')] = (post.market.stocks[G('ORE')] || 0) + ore;
+  }
+  pushLog(sim, { kind: 'raid-cleared', station: 'post', ration, ore });
+  return { ration, ore };
+}
+
 /** Plain snapshot for saves (markets serialize as stock maps). */
 export function summarizeSim(sim) {
   return {

@@ -1,6 +1,10 @@
-// HITO 7 - mission templates.
+// HITO 8 - mission templates (slice 1: ASSAULT playable on foot).
 //
-// Single-objective contracts for now (multi-stage chains are HITO 8+).
+// Single-objective contracts; multi-stage chains come later in HITO 8.
+// ASSAULT is the first combat contract: storm the raider camp on foot and the
+// Post gets real economic relief (see clearRaiders in economy/simulation.js).
+// ESCORT still needs inter-planet travel and BOUNTY_HUNT needs real
+// space/ground battles: those stay locked, never fake playable content.
 // Each template declares capability gates (travel/combat do not exist yet:
 // those offers show as locked, never as fake playable content) plus an
 // eligibility predicate over live state (level, standing, wars, deficits).
@@ -101,9 +105,17 @@ export const TEMPLATES = [
     id: 'ASSAULT',
     kind: 'assault',
     giver: 'KELL',
-    needs: { combat: true },
-    eligible: () => true,
-    make: () => ({ title: 'Assault (locked)', text: '', objective: null, reward: null })
+    needs: {},
+    eligible: ctx => ctx.level >= 2,
+    make: (ctx, n) => {
+      const spot = ctx.poi(n * 5 + 1, 'camp');
+      return {
+        title: `Raider camp: ${spot.label}`,
+        text: `Raiders are bleeding the Post dry. Storm their camp and KELL pays combat rates.`,
+        objective: { type: 'assault', spots: [{ x: spot.x, y: spot.y, label: spot.label, done: false }], camp: spot.label },
+        reward: { credits: 110, rep: { SETTLERS: 6 }, xp: 50 }
+      };
+    }
   },
   {
     id: 'ESCORT',
@@ -117,9 +129,26 @@ export const TEMPLATES = [
     id: 'BOUNTY_HUNT',
     kind: 'bounty',
     giver: 'KELL',
-    needs: { combat: true },
-    eligible: () => true,
-    make: () => ({ title: 'Bounty hunt (locked)', text: '', objective: null, reward: null })
+    needs: {},
+    eligible: ctx => ctx.level >= 3,
+    make: (ctx, n) => {
+      const spot = ctx.poi(n * 7 + 2, 'hideout');
+      const target = `Vex-${String.fromCharCode(65 + (n % 26))}`;
+      return {
+        title: `Bounty: ${target} at ${spot.label}`,
+        text: `A raider lieutenant with an Imperial purse. Muster at the hideout, then deploy to a real battle from the contracts board — win and KELL pays.`,
+        objective: {
+          type: 'bounty',
+          target,
+          spots: [{ x: spot.x, y: spot.y, label: spot.label, done: false }],
+          mode: 'land',
+          map: 'TATOOINE',
+          faction: 'Rebel',
+          enemy: 'Empire'
+        },
+        reward: { credits: 170, rep: { SETTLERS: 9 }, xp: 90 }
+      };
+    }
   }
 ];
 

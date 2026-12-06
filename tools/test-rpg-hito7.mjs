@@ -59,10 +59,10 @@ const ctxFor = (over = {}) => ({
 
 // --- coherence: gates read live state ---
 {
-  // level 1 rookie: no PATROL (needs 2), no COURIER (needs 2)
+  // level 1 rookie: no PATROL (needs 2), no COURIER (needs 2), no ASSAULT (needs 2)
   const rookie = gen.generateOffers({ ...ctxFor(), giver: 'KELL' }, 5);
   assert.ok(
-    rookie.every(m => m.kind !== 'visit' && m.kind !== 'courier'),
+    rookie.every(m => m.kind !== 'visit' && m.kind !== 'courier' && m.kind !== 'assault'),
     'rookie is not offered veteran work'
   );
   const vet = gen.generateOffers({ ...ctxFor(), giver: 'KELL', level: 3 }, 5);
@@ -93,8 +93,21 @@ const ctxFor = (over = {}) => ({
     all.every(m => m.status === 'offered' && !m.locked),
     'no locked mission is playable'
   );
-  const locked = gen.lockedOffers('KELL');
-  assert.ok(locked.length >= 2 && locked.every(m => m.status === 'locked' && m.locked), 'locked kinds disclosed honestly');
+  // HITO 8 slice 2: ASSAULT + BOUNTY are playable now; only ESCORT (SORA) stays locked
+  const lockedKell = gen.lockedOffers('KELL');
+  assert.ok(
+    lockedKell.every(m => m.status === 'locked' && m.locked),
+    'locked kinds disclosed honestly'
+  );
+  assert.ok(
+    lockedKell.length === 0,
+    'KELL has no locked contracts left (assault + bounty playable)'
+  );
+  const lockedSora = gen.lockedOffers('SORA');
+  assert.ok(
+    lockedSora.length >= 1 && lockedSora.some(m => m.kind === 'escort'),
+    'escort still needs travel'
+  );
   assert.ok(
     TEMPLATES.every(t => blockedBy(t) === null || t.giver),
     'locked() is total'

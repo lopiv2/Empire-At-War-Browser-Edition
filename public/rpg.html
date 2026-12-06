@@ -72,6 +72,7 @@
       <a href="rpg.html?planet=7&biome=arid&n=512">H · Stream arid 7</a>
       <a href="rpg.html?planet=7&biome=snow&n=512">I · Stream snow 7</a>
       <a href="rpg.html?galaxy=1">J · Galaxy sim</a>
+        <a href="rpg.html?galaxy=3d">K · Galaxy map 3D</a>
     </div>
     <pre id="out">loading…</pre>
     <div id="rpgHud"></div>
@@ -84,7 +85,16 @@
       import { describeSaveSupport } from './js/rpg/save-adapter.js';
 
       const q = new URLSearchParams(location.search);
-      if (q.has('galaxy')) {
+      if (q.get('galaxy') === '3d') {
+        // Galaxy Mode: el mapa galáctico ORIGINAL en Three.js (Hito 8.x).
+        // Sin galaxia alternativa: IDs, coordenadas y rutas de startingGalaxy().
+        document.querySelector('h1').textContent = '◆ SWR RPG · Galaxy Mode — mapa original';
+        document.getElementById('out').remove();
+        document.body.style.padding = '0';
+        document.body.style.maxWidth = 'none';
+        const { mountGalaxyMap } = await import('./js/rpg/galaxy-map.js');
+        await mountGalaxyMap(document.getElementById('rpgHud'), q);
+      } else if (q.has('galaxy')) {
         // Galaxy view: autonomous persistent sim over the real planet map.
         document.querySelector('h1').textContent = '◆ SWR RPG · HITO 6 — living galaxy';
         document.getElementById('out').remove();
