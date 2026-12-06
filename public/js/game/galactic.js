@@ -46,7 +46,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach, allied as routeAllied } from './humanroute.js';
-import { iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -213,6 +213,9 @@ function needsTacticalContext(equations, name, memo) {
   memo.set(name, result);
   return result;
 }
+
+// the screen height map labels are sized for, in real pixels
+const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
@@ -440,6 +443,7 @@ export class GalacticGame {
                 : this.scene;
           scene.add(inst.root);
           if (scene === this.scene) inst.root.userData.cull = true;
+          this.startModelProxies(inst, scene);
           if (p.type.bool('Loop_Idle_Anim_00')) {
             const a = await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null);
             if (a) this.idlers.push(new AnimState(inst, a, { loop: true, speed: p.type.num('Idle_Anim_00_Rate_Mod', 1) }));
@@ -826,6 +830,37 @@ export class GalacticGame {
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
     this.abilityParticles.burst(file, at.x, at.y, at.z, type?.num('Scale_Factor', 1) || 1, Infinity);
   }
+  // The particle effects a galaxy model carries on its proxy bones run for as long as the model is shown, as the
+  // engine starts them with the model: the galaxy art's p_galaxycore gives the swirl its own twinkling stars and the
+  // comet that now and then crosses it. Mods' models get theirs the same way.
+  async startModelProxies(inst, scene) {
+    const live = inst.proxies.filter(px => !px.hidden && px.bone);
+    if (!live.length) return;
+    const files = await Promise.all(live.map(px => Promise.resolve(loadParticles(px.name)).then(d => d && px.name, () => null)));
+    if (this.over) return;
+    const managers = (this.attachedParticles ||= new Map());
+    let manager = managers.get(scene);
+    if (!manager) {
+      manager = new ParticleManager(scene, this.camera);
+      managers.set(scene, manager);
+    }
+    const at = new THREE.Vector3(),
+      size = new THREE.Vector3();
+    live.forEach((px, i) => {
+      if (!files[i]) return;
+      manager.spawn(files[i], f => {
+        px.bone.getWorldPosition(at);
+        inst.root.getWorldScale(size);
+        const e = inst.root.matrixWorld.elements;
+        f.x = at.x;
+        f.y = at.y;
+        f.z = at.z;
+        f.rot = Math.atan2(e[1], e[0]);
+        f.scale = size.x;
+        f.vx = f.vy = 0;
+      });
+    });
+  }
   async attachParticle(p, name, bone) {
     const type = db.type(String(name || '')),
       file = type?.str('Galactic_Model_Name');
@@ -1059,9 +1094,7 @@ export class GalacticGame {
     if (!el) return;
     el.querySelector(':scope > .story-flash')?.remove();
     if (!on) return;
-    const f = document.createElement('span');
-    f.className = 'story-flash';
-    f.style.cssText = 'position:absolute;inset:0;pointer-events:none;mix-blend-mode:plus-lighter;background:rgba(255,255,255,.6);animation:tutorial-flash 0.5s linear infinite';
+    const f = this.scriptUI.flashMark(el);
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
     el.appendChild(f);
   }
@@ -1476,14 +1509,25 @@ export class GalacticGame {
     ctx.translate(cv.width / 2, cv.height / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-halfW, -halfH);
-    const put = (img, x, y, iw, ih) => drawIcon(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
-    put(bg, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
-    if (portrait) put(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    // each layer is drawn the engine's way (atlasLayer): straight-alpha filtering lets the dark colour under the
+    // art's transparent surround into its edges, which is why the original's stack icons read darker than a plain
+    // canvas scale of the same art
+    const put = (img, art, tint, x, y, iw, ih) => {
+      const t = ctx.getTransform(),
+        layer = atlasLayer(art, t.a * x + t.e, t.d * y + t.f, t.a * iw, t.d * ih, tint);
+      if (!layer) return drawIcon(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer.canvas, layer.x, layer.y);
+      ctx.restore();
+    };
+    put(bg, name, col, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
+    if (portrait) put(portrait, icon, null, halfW - w / 2, halfH - h / 2 + dy, w, h);
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
         bh = badge.height * own;
-      put(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
+      put(badge, overlay, null, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
     }
     this.stackPictures.set(key, cv);
     return cv;
@@ -2061,6 +2105,14 @@ export class GalacticGame {
     e.preventDefault();
     if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
     if (this.dragFleet || this.drag) return;
+    // One scroll gesture (notches with no pause of a quarter second) crosses at most one level: galaxy, planet, base layout.
+    // A fast wheel or a trackpad swipe sends dozens of events, so without this the swipe that entered a planet
+    // went on straight into the base layout, which on mods with a plain backdrop looks like a loading screen.
+    const now = performance.now(),
+      gesture = (this.wheelGesture = now - (this.wheelLast ?? -Infinity) > 250 ? (this.wheelGesture ?? 0) + 1 : this.wheelGesture);
+    this.wheelLast = now;
+    const step = () => this.wheelStepped !== gesture,
+      stepped = () => (this.wheelStepped = gesture);
     const v = this.view,
       out = v.zoom === 0 && v.dir === 0,
       zoomed = v.zoom === 1 && v.dir === 0;
@@ -2070,16 +2122,28 @@ export class GalacticGame {
       return;
     }
     if (e.deltaY < 0) {
-      if (zoomed) this.openBaseLayout();
-      if (!out) return;
+      if (zoomed) {
+        if (step() && !this.baseLayout?.open) {
+          stepped();
+          this.openBaseLayout();
+        }
+        return;
+      }
       // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
       if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-      else {
+      else if (step()) {
         if (this.hover >= 0) this.select(this.hover);
-        if (this.selected >= 0) this.zoomIn(this.selected);
+        if (this.selected >= 0) {
+          stepped();
+          this.zoomIn(this.selected);
+        }
       }
-    } else if (zoomed) this.zoomOut();
-    else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
+    } else if (zoomed) {
+      if (step()) {
+        stepped();
+        this.zoomOut();
+      }
+    } else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
   }
 
   pick(sx, sy) {
@@ -4635,17 +4699,22 @@ export class GalacticGame {
       v = this.valueStyle;
     const fonts = await Promise.all(
       [...new Set([s.font, ...s.fonts])]
-        .map(face => loadComponentFont(face, dialogFontPixels(uiTextHeight(), s.pt)))
-        .concat([loadComponentFont(v.font, dialogFontPixels(uiTextHeight(), v.pt))])
+        .map(face => loadComponentFont(face, dialogFontPixels(nameTextHeight(), s.pt)))
+        .concat([loadComponentFont(v.font, dialogFontPixels(nameTextHeight(), v.pt))])
     );
     const text = this.planetViews.map(p => p.name.toUpperCase()).join('');
     await Promise.all(fonts.filter(Boolean).map(font => font.ensure(text)));
   }
 
+  // A map label is rasterized for the screen's real pixels and drawn one texel to one pixel, as the engine draws its
+  // label textures; under display scaling, text made for the CSS size and stretched came out soft and too bright. The
+  // engine's 2D quads land on whole pixels across but half a pixel low, so each texel row is shared between two screen
+  // rows; drawing half a pixel down with smoothing gives the same softer, dimmer text.
   drawNameGlyphs(ctx, text, face, style, col, px, py, ratio) {
-    const font = componentFont(face, dialogFontPixels(uiTextHeight(), style.pt));
+    const height = nameTextHeight(),
+      font = componentFont(face, dialogFontPixels(height, style.pt));
     if (!font) return false;
-    const key = JSON.stringify([text, face, innerHeight, col, style.outline]);
+    const key = JSON.stringify([text, face, height, col, style.outline]);
     let canvas = this.labelRasterCache.get(key);
     if (!canvas) {
       const image = nativeTextPixels(nativeTextMask(font, text), {
@@ -4659,14 +4728,18 @@ export class GalacticGame {
       if (this.labelRasterCache.size >= 512) this.labelRasterCache.delete(this.labelRasterCache.keys().next().value);
       this.labelRasterCache.set(key, canvas);
     }
-    const scale = style.scale;
-    if (style.center) px -= (canvas.width * ratio * scale) / 2;
+    const scale = (style.scale * ratio) / textPixelRatio(),
+      w = canvas.width * scale,
+      h = canvas.height * scale;
+    if (style.center) px -= w / 2;
+    // whole pixels counted from the screen centre, as the engine snaps its text: half a pixel off the grid on an axis
+    // with an odd number of pixels
     ctx.drawImage(
       canvas,
-      Math.floor(px / ratio + 0.5) * ratio,
-      Math.floor(py / ratio - (canvas.height * scale) / 2 + 0.5) * ratio,
-      canvas.width * ratio * scale,
-      canvas.height * ratio * scale
+      Math.floor(px + 0.5) + (ctx.canvas.width % 2) / 2,
+      Math.floor(py - h / 2 + 0.5) + (ctx.canvas.height % 2) / 2,
+      w,
+      h
     );
     return true;
   }

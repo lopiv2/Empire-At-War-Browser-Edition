@@ -2,8 +2,16 @@ import { componentFont, loadComponentFont, paintNativeText } from '../nativefont
 import { fontFamily } from '../fonts.js';
 import { db } from '../gamedata.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
-import { languageRevision } from '../language.js';
+import { LANGUAGES, activeLanguage, languageRevision } from '../language.js';
 import { wrapScreenText } from './galacticscreentext.js';
+
+const DOT_GROUPED_LANGUAGES = new Set(['FRENCH', 'SPANISH', 'ITALIAN']);
+// the credit reserve is grouped in the player's own number format, as in the original game; French, Spanish and
+// Italian game text always groups with dots
+export const groupedCredits = credits => {
+  const text = Math.trunc(credits).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return DOT_GROUPED_LANGUAGES.has(LANGUAGES[activeLanguage]) ? text.replace(/,/g, '.') : text;
+};
 
 const yes = s => /^(true|yes|1)$/i.test(s || '');
 export const componentTextAlign = (c, left = null) =>
@@ -69,10 +77,12 @@ export function setComponentText(
   el._componentText = state;
   el._nativeTextVersion = (el._nativeTextVersion || 0) + 1;
   el.setAttribute('aria-label', value);
+  el.dataset.guiSnap = '';
   const position = width => {
     let x = align === 'left' ? '0' : align === 'right' ? '-100%' : '-50%';
+    // half the width is rounded down in the screen's real pixels, as the engine places it
     if (/^Text$/i.test(c?.val('Type') || '') && align !== 'center')
-      x = `calc(-50% + ${Math.trunc(width / 2) * (align === 'left' ? 1 : -1)}px)`;
+      x = `calc(-50% + ${(Math.trunc((width * pr) / 2) / pr) * (align === 'left' ? 1 : -1)}px)`;
     el.style.transform = `translate(${x},${bottom ? '50%' : '-50%'})`;
   };
   Object.assign(el.style, {

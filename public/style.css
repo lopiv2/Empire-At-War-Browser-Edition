@@ -2301,6 +2301,9 @@ body.attract #buildTag {
 .layout-planet-icon {
   z-index: 4;
 }
+.base-layout .overview-slot.layout-map-pad {
+  pointer-events: none;
+}
 .base-layout .overview-slot[aria-disabled='false'] {
   cursor: grab;
 }
