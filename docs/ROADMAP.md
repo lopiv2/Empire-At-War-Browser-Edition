@@ -129,7 +129,7 @@ Objetivo: contratos coherentes con el estado.
 
 ## HITO 8 — Integración total
 
-> Status 2026-12-06: slices 1-4 implemented, slice 4 awaiting in-browser verification
+> Status 2026-12-06: slices 1-7 implemented and user-verified in browser
 > (slice 1: ASSAULT playable on foot via `missions/templates.js` + `tracker.js`
 > visit-flow, market relief via `clearRaiders` in `economy/simulation.js`;
 > slice 2: BOUNTY deploys to a real `play.html` land battle via
@@ -147,6 +147,24 @@ Objetivo: contratos coherentes con el estado.
 > boardable (E) into the galaxy map (`rpg-core/travel.js` + real
 > `Planets.xml` worlds with manual-coordinates fallback, pilot-preserving
 > saves, contracts stay planet-bound; `tools/test-rpg-hito8-travel.mjs`).
+> Slice 5 (mapa galáctico original en Galaxy Mode): `game/galaxymap.js`
+> (`GalaxyMapView`: reutiliza escena/modelos/coordenadas/rutas/cámara/
+> Raycaster del motor sin inicializar economía, IA ni HUD RTS),
+> `rpg/galaxy-source.js` (`startingGalaxy()` como fuente canónica +
+> `applySimToGalaxy` con fallbacks documentados + `findPath` solo sobre
+> links oficiales), `rpg/galaxy-map.js` (`rpg.html?galaxy=3d`, launcher K en
+> `index.html` apartado 05 y panel F9; seleccionar informa y fija destino,
+> nunca conquista).
+> Slice 6 (viaje RPG): `rpg-core/voyage.js` (combustible en inventario,
+> duración por coste oficial, bloqueos de fortificados, peligro por facción;
+> determinista; `tools/test-rpg-hito9-voyage.mjs`) + encuentros e
+> intercepciones con resolución abstracta; recarga y reparación de pruebas.
+> Slice 7 (abordaje táctico): `missions/voyage-battle.js` + rama `?duel` en
+> `main.js` (instant 1v1 con las naves exactas, créditos 0, campo
+> `Space_Tactical_Map` del planeta con Kuat de reserva, auto-embarque arcade
+> vía `spaceShooter`, retorno automático al mapa con `leaveTo`; la IA
+> estratégica no toca el duelo y el director no genera refuerzos, como en
+> campaña; `tools/test-rpg-hito9-boarding.mjs`).
 > Scope note: escort still needs inter-planet travel; territorial galaxy
 > consequences + full battle launch options come in later slices.
 
@@ -159,10 +177,25 @@ Objetivo: todo conectado.
 
 ## HITO 9 — MCP y herramientas dev
 
+> Status 2026-12-06: implemented and user-verified in browser
+> (`public/js/rpg/debug-api.js` + `public/js/rpg/debug-panel.js`, floating
+> panel F9 / `?debug` / `?05` on every page, `tools/test-rpg-debug.mjs`).
+> Covers the planned surface: `inspectGameState/scene/planet/terrain/ship/
+> faction/economy`, `spawnShip/spawnNPC`, `teleportPlayer`, `setPlanetOwner`,
+> `generateMission`, `advanceSimulation`, `inspectPerformance`,
+> `captureScreenshot` (all pure over live state, honest failures, zero impact
+> when disabled; `debug-api` never statically imports `game/`).
+> Scope note: delivered as in-page debug API + floating panel instead of the
+> planned `rpg/mcp/server.js` WS server — same semantic APIs, no extra
+> port/process in prod, localhost-only by construction. A literal MCP WS
+> server was not built; if needed, it would wrap `debug-api.js` as-is.
+> (Nota: el trabajo de viaje/duelos de este ciclo pertenece al HITO 8,
+> slices 6-7, no al HITO 9.)
+
 Objetivo: IA y QA pueden inspeccionar/manipular.
 
-- `rpg/mcp/server.js` (solo `npm start -- --dev`, nunca prod): WS local + `inspect_game_state/scene/planet/terrain/ship/faction/economy`, `spawn_ship/npc`, `teleport_player`, `set_planet_owner`, `generate_mission`, `advance_simulation`, `inspect_performance`, `capture_screenshot` (vía `perfsampler` + canvas).
-- APIs semánticas (no DOM scraping). Auth localhost (`LOCAL_HOST` como `server.mjs`).
+- `rpg/debug-api.js` + panel flotante (en todas las páginas): `inspect_game_state/scene/planet/terrain/ship/faction/economy`, `spawn_ship/npc`, `teleport_player`, `set_planet_owner`, `generate_mission`, `advance_simulation`, `inspect_performance`, `capture_screenshot` (vía `perfsampler` + canvas).
+- APIs semánticas (no DOM scraping). Sin servidor extra: corre en la propia página, solo en localhost/dev.
 - Tests automatizados + sim acelerada (`galacticbenchmark.js` como base).
 
 ## Dependencias críticas (si cambian, reordenar y documentar)
