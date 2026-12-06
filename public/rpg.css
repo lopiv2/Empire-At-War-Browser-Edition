@@ -356,10 +356,60 @@
 #rpgMenu[hidden] {
   display: none;
 }
+#rpgMenu:has(.rpg-menu-native) {
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
 #rpgMenu .rpg-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+/* Native pause-menu chrome (original dialog look): gold frame, centered
+ * title, stacked full-width buttons. Used by the ground menu (world.js) and
+ * the galaxy-map menu (galaxy-map.js) with identical markup. */
+#rpgHud .rpg-menu-native {
+  border: 1px solid var(--gold-hi);
+  box-shadow:
+    0 0 0 3px rgba(0, 0, 0, 0.85),
+    0 0 0 4px var(--line),
+    0 18px 60px rgba(0, 0, 0, 0.75);
+  background: linear-gradient(180deg, rgba(20, 18, 8, 0.96), rgba(5, 9, 14, 0.96));
+  padding: 18px 22px;
+  min-width: 300px;
+  max-width: 92vw;
+  text-align: center;
+}
+#rpgHud .rpg-menu-native .rpg-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  color: var(--gold-hi);
+}
+#rpgHud .rpg-menu-native .rpg-sub {
+  margin: 0 0 12px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--dim);
+}
+#rpgHud .rpg-menu-native .rpg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rpgHud .rpg-menu-native .rpg-btn {
+  width: 100%;
+  min-height: 34px;
+  font-size: 13px;
+}
+#rpgHud .rpg-menu-native .rpg-note {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--dim);
+  min-height: 1em;
 }
 /* Galaxy map (boarded ship): pick a destination planet. */
 #rpgTravel {

@@ -198,6 +198,22 @@ Objetivo: IA y QA pueden inspeccionar/manipular.
 - APIs semánticas (no DOM scraping). Sin servidor extra: corre en la propia página, solo en localhost/dev.
 - Tests automatizados + sim acelerada (`galacticbenchmark.js` como base).
 
+## HITO 10 — Entrada a Galaxy Mode
+
+> Status 2026-12-06: implemented and user-verified in browser
+> (`public/js/rpg/galaxy-create.js`, `public/js/rpg/galaxy-map.js`,
+> `public/js/game/galaxymap.js`, `public/rpg.css`, `tools/test-rpg-hito8-galaxy.mjs`).
+
+Objetivo: del menú principal al RPG con lógica coherente.
+
+- Crear piloto (facción/profesión/caza/nombre) → save `explore` → el RPG
+- empieza en el mapa galáctico (`rpg.html?galaxy=3d&faction=X`, sin `?resume`:
+- ese parámetro es solo retorno de batalla). La facción/profesión/nave del
+- piloto fluyen al mapa (dueños, peligro, duelos, combustible inicial).
+- Menú ingame con cromo nativo en mapa y tierra (Esc en cascada):
+- Resume / Save game / Quit to main menu (`play.html`), con guardado
+- explícito de piloto + sim.
+
 ## Dependencias críticas (si cambian, reordenar y documentar)
 
 - HITO 3 depende de HITO 2 (chunks sobre generador compatible).

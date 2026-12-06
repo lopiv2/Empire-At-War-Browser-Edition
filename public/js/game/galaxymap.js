@@ -685,6 +685,9 @@ export class GalaxyMapView {
     on(window, 'keydown', e => {
       if (e.code === 'Escape') {
         if (this.view.zoom !== 0 || this.view.dir !== 0) this.zoomOut();
+        else if (this.selected >= 0) this.select(-1);
+        // En reposo (sin zoom ni selección), Escape es del menú de la app.
+        else if (typeof this.onEscapeKey === 'function') this.onEscapeKey();
         else this.select(-1);
       }
       if (e.code === 'Enter' && this.selected >= 0) this.toggleZoom();

@@ -4,7 +4,8 @@
 // Instant Battle/Sandbox). Factions are the real game factions, fighters are
 // the real buildable squadron wings queried from the game db (adapts to mods);
 // professions come from rpg-core/professions.js. On Start it writes the
-// explore save and navigates to rpg.html, where explore picks it up.
+// explore save and navigates to the galaxy map (rpg.html?galaxy=3d, HITO 10:
+// the map is where the RPG starts; landing on a surface happens from there).
 // Browser-only (DOM + game db); the pure rules live in rpg-core/creation.js.
 import { CREATION_FACTIONS, START_WORLD, validateCreation, buildRpgStart } from './rpg-core/creation.js';
 import { PROFESSIONS } from './rpg-core/professions.js';
@@ -79,7 +80,7 @@ export async function openGalaxyCreate(cancel) {
   const panel = document.createElement('div');
   panel.className = 'gc-panel';
   panel.innerHTML =
-    `<h2>Galaxy mode — new pilot</h2><div class="gc-dim">Faction, profession and starter fighter. Then the RPG starts on the surface.</div>` +
+    `<h2>Galaxy mode — new pilot</h2><div class="gc-dim">Faction, profession and starter fighter. Then the RPG starts on the galaxy map.</div>` +
     `<div class="gc-cols"><div class="gc-sec" data-sec="faction"><h3>Faction</h3><div class="gc-dim">reading game data…</div></div>` +
     `<div class="gc-sec" data-sec="profession"><h3>Profession</h3></div>` +
     `<div class="gc-sec" data-sec="ship"><h3>Fighter</h3><div class="gc-dim">pick a faction first</div></div></div>` +
@@ -203,6 +204,10 @@ export async function openGalaxyCreate(cancel) {
       err(`could not write the RPG save: ${r.reason}`);
       return;
     }
-    location.href = `rpg.html?planet=${state.seed}&biome=${state.biome}`;
+    // HITO 10: el modo RPG empieza en el mapa galáctico, con todo lo
+    // implementado (viaje, duelos, aterrizaje). La facción viaja en la URL
+    // como respaldo por si el save fallara al leer en destino; sin ?resume:
+    // ese parámetro es solo retorno de batalla, nunca inicio.
+    location.href = `rpg.html?galaxy=3d&faction=${encodeURIComponent(args.faction)}`;
   });
 }

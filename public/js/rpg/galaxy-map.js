@@ -208,6 +208,51 @@ export async function mountGalaxyMap(root, query) {
   hyperspace.textContent = 'HYPERSPACE';
   stage.appendChild(hyperspace);
 
+  // Menú ingame (Escape en reposo): continuar, guardar y volver al menú.
+  let menuOpen = false;
+  const menu = el('div', '');
+  menu.style.cssText = 'position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(1,3,7,.82);z-index:10';
+  menu.innerHTML =
+    `<div class="rpg-menu-native"><div class="rpg-title">Main menu</div>` +
+    `<div class="rpg-sub">Galaxy Mode · pausa</div>` +
+    `<div class="rpg-stack">` +
+    `<button class="rpg-btn" data-a="resume">Resume</button>` +
+    `<button class="rpg-btn" data-a="save">Save game</button>` +
+    `<button class="rpg-btn" data-a="quit">Quit to main menu</button></div>` +
+    `<div class="rpg-note" data-a="note"></div></div>`;
+  stage.appendChild(menu);
+  const openMenu = () => {
+    if (traveling || pending) return; // el viaje y el abordaje no se pausan desde aquí
+    menuOpen = true;
+    menu.style.display = 'flex';
+  };
+  const closeMenu = () => {
+    menuOpen = false;
+    menu.style.display = 'none';
+  };
+  menu.querySelector('[data-a="resume"]')?.addEventListener('click', closeMenu);
+  menu.querySelector('[data-a="save"]')?.addEventListener('click', () => {
+    persistPilot();
+    persistSim();
+    const note = menu.querySelector('[data-a="note"]');
+    if (note) note.textContent = 'Partida guardada.';
+  });
+  menu.querySelector('[data-a="quit"]')?.addEventListener('click', () => {
+    persistPilot();
+    persistSim();
+    location.href = 'play.html';
+  });
+  window.addEventListener(
+    'keydown',
+    e => {
+      if (e.code === 'Escape' && menuOpen) {
+        e.stopPropagation();
+        closeMenu();
+      }
+    },
+    true
+  );
+
   // canTravel(): punto único de reglas HITO 9 sobre rutas OFICIALES.
   function canTravel(from, to) {
     if (traveling || pending) return { ok: false, reason: 'ya en tránsito' };
@@ -339,7 +384,8 @@ export async function mountGalaxyMap(root, query) {
         `<button class="rpg-btn" data-a="freerepair">Reparar gratis (test)</button>` +
         `<button class="rpg-btn" data-a="here">Estoy aquí</button>` +
         `<button class="rpg-btn" data-a="clear">Limpiar destino</button>` +
-        `<button class="rpg-btn" data-a="land">Aterrizar</button></div>` +
+        `<button class="rpg-btn" data-a="land">Aterrizar</button>` +
+        `<button class="rpg-btn" data-a="menu">Menú (Esc)</button></div>` +
         (voyageLog.length ? `<div class="rpg-section">Bitácora</div>` + voyageLog.slice(-5).reverse().map(t => `<div class="rpg-dim">· ${t}</div>`).join('') : '') +
         `<div class="rpg-dim"> Día ${sim ? sim.day : '—'} · ${galaxy.planets.filter(p => !p.background).length} mundos · ${galaxy.routes.length} hiperrutas originales · ${VOYAGE_SPEED}u/día` +
         (missing.length ? `<br>Fallbacks: ${missing.length} mundos sin estado RPG usan dueño de campaña (${fallbacks[0]?.planet || ''}…)` : '') +
@@ -371,6 +417,10 @@ export async function mountGalaxyMap(root, query) {
       render();
     });
     side.querySelector('[data-a="land"]')?.addEventListener('click', land);
+    side.querySelector('[data-a="menu"]')?.addEventListener('click', () => {
+      if (menuOpen) closeMenu();
+      else openMenu();
+    });
     side.querySelector('[data-a="board"]')?.addEventListener('click', board);
     side.querySelector('[data-a="auto"]')?.addEventListener('click', autoResolve);
     side.querySelector('[data-a="rebattle"]')?.addEventListener('click', () => {
@@ -656,9 +706,12 @@ export async function mountGalaxyMap(root, query) {
   }
 
   view.onSelect = i => {
-    if (traveling || pending || battleReturn) return;
+    if (traveling || pending || battleReturn || menuOpen) return;
     if (i >= 0) dest = i;
     render();
+  };
+  view.onEscapeKey = () => {
+    if (!menuOpen) openMenu();
   };
 
   // Vuelta de batalla táctica (resume=M-...-VOYn): el resultado decide.

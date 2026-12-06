@@ -1064,11 +1064,12 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   rpgHud.appendChild(menuEl);
   const renderMenu = () => {
     menuEl.innerHTML =
-      `<div class="rpg-h2">Paused — Galaxy RPG</div>` +
-      `<div class="rpg-dim">${player.name || 'Pilot'}${flags.faction ? ` · ${flags.faction}` : ''}${flags.profession ? ` ${flags.profession}` : ''} · seed ${seed} ${biome} · day ${sim.day}</div>` +
-      `<div class="rpg-dim">Progress autosaves as you play.</div>` +
-      `<div class="rpg-actions"><button class="rpg-btn" data-a="resume">Resume [Esc]</button>` +
-      `<button class="rpg-btn" data-a="main">Main menu</button></div>`;
+      `<div class="rpg-menu-native"><div class="rpg-title">Main menu</div>` +
+      `<div class="rpg-sub">${player.name || 'Pilot'}${flags.faction ? ` · ${flags.faction}` : ''}${flags.profession ? ` ${flags.profession}` : ''} · seed ${seed} ${biome} · day ${sim.day}</div>` +
+      `<div class="rpg-sub">Progress autosaves as you play.</div>` +
+      `<div class="rpg-stack"><button class="rpg-btn" data-a="resume">Resume</button>` +
+      `<button class="rpg-btn" data-a="main">Quit to main menu</button></div>` +
+      `<div class="rpg-note" data-a="note"></div></div>`;
     menuEl.querySelector('[data-a="resume"]')?.addEventListener('click', closeMenu);
     menuEl.querySelector('[data-a="main"]')?.addEventListener('click', () => {
       try {
