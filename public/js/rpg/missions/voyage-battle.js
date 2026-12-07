@@ -30,6 +30,31 @@ export function buildDuelUrl({ missionId, ship, eship, faction, enemy, map = VOY
 }
 
 export const voyageId = (seed, day, leg) => `M-${seed >>> 0}-${day >>> 0}-VOY${leg >>> 0}`;
+export const orbitId = (seed, day, index) => `M-${seed >>> 0}-${day >>> 0}-ORBIT${index >>> 0}`;
+
+/**
+ * Órbita libre (?orbit): solo tu caza, sin enemigos. Reutiliza el arranque
+ * del duelo (placeInstantBattle + cabina spaceShooter) con el bando rival
+ * vacío; la sim lo deja volar (guarda solo) y el menú ofrece volver al mapa.
+ * Sin naves que inventar: una sola, la del piloto.
+ */
+export function buildOrbitUrl({ missionId, ship, wing = '', faction, enemy, station = '', sowner = '', map = VOYAGE_MAP, returnUrl }) {
+  // faction/enemy ya vienen canonizadas (teamFactionOf) desde el mapa.
+  // Se mandan aparato Y ala: el arranque usa el primero que exista de verdad.
+  const q = new URLSearchParams({
+    orbit: '',
+    ship: ship || '',
+    wing: wing || '',
+    faction: faction || '',
+    enemy: enemy || '',
+    station,
+    sowner,
+    map,
+    rpgMission: missionId,
+    rpgReturn: returnUrl
+  });
+  return `play.html?${q.toString()}`;
+}
 const intentKey = id => `swr-rpg-voyage:${id}`;
 
 /**
@@ -53,6 +78,15 @@ export function buildVoyageBattleUrl({ missionId, faction, enemy, map = VOYAGE_M
 // Los colonos vuelan excedente rebelde: en batalla usan Rebel (igual que
 // en la creación). El resto pasa tal cual; main.js resuelve el fallback.
 export const battleFaction = f => (String(f || '').toUpperCase() === 'SETTLERS' ? 'Rebel' : f);
+
+/** Facción válida para un equipo de batalla: reales tal cual, resto Neutral. */
+export const teamFactionOf = f => {
+  const up = String(f || '').toUpperCase();
+  if (up === 'EMPIRE') return 'Empire';
+  if (up === 'REBEL') return 'Rebel';
+  if (up === 'UNDERWORLD') return 'Underworld';
+  return 'Neutral';
+};
 
 export { outcomeKey, readOutcome, consumeOutcome };
 

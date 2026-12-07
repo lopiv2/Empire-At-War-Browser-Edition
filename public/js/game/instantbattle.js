@@ -447,7 +447,8 @@ export function placeInstantBattle(w, teams, setup) {
     for (const { u, x, y } of slots) {
       const e = w.spawn(u.type, u.player, inX(x), inY(y), at.facing);
       if (!e) continue;
-      if (!w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
+      // Órbita libre RPG (?orbit+solo): ya estás allí, sin viaje de llegada.
+      if (!setup?.instant?.solo && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       placed.push(e);
       spots.push({ x: inX(x), y: inY(y), r: e.isSquad ? 60 : e.visualRadius || 60 });
     }
@@ -473,7 +474,8 @@ export class InstantBattle {
       game.world,
       () => (game.observer ? null : game.human),
       (text, cls) => game.message(text, cls),
-      !!game.setup.net
+      !!game.setup.net,
+      !!game.setup?.instant?.solo
     );
   }
 

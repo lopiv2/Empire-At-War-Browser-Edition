@@ -13,6 +13,7 @@ import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { pressed } from './keybinds.js';
+import { enemy as isHostile } from './galacticrelation.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
@@ -2113,9 +2114,32 @@ export class SpaceShooter {
     }
   }
 
+  // Hangar donde tomar pista: el propio, y en órbita libre (?orbit+solo)
+  // también el de la estación del planeta cuando las relaciones lo permiten
+  // (todo salvo guerra abierta). Sin hangar no hay aterrizaje: no se inventa.
+  dockHangar() {
+    const g = this.game;
+    if (!g || this.kind !== 'fighter') return null;
+    const own = this.director.hangarOf(g.human.team);
+    if (own) return own;
+    const solo = g.setup?.instant;
+    if (!solo?.solo || !solo?.sowner) return null;
+    try {
+      const up = s => String(s || '').toUpperCase();
+      const mine = up(g.human.factionName);
+      const host = up(solo.sowner);
+      if (!host || host === mine) return null;
+      if (isHostile(g.human.factionName, solo.sowner)) return null;
+      const t = g.world.teams.find(x => !x.mapSide && up(x.factionName) === host);
+      return (t && this.director.hangarOf(t)) || null;
+    } catch {
+      return null;
+    }
+  }
+
   landPad(u) {
-    const H = this.director.hangarOf(this.game.human.team);
-    if (!H || this.kind !== 'fighter' || this.lift || !u || u.dead) return null;
+    const H = this.dockHangar();
+    if (!H || this.lift || !u || u.dead) return null;
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed;
     if (!H.inside(u.x, u.y, u.z, -H.F * 0.2) || u.speed > top * DOCK.speed) return null;
     const p = H.toLocal(u.x, u.y, u.z, _fa);
@@ -4717,7 +4741,7 @@ export class SpaceShooter {
     let key = '';
     if (L && L.mode === 'land') text = 'Landing';
     else if (!L) {
-      const Hg = this.director.hangarOf(this.game.human.team);
+      const Hg = this.dockHangar();
       if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2)) {
         if (this.landPad(u)) {
           key = 'E';

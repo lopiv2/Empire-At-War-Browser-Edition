@@ -1,8 +1,4 @@
-// HITO 8 slice 3 (Galaxy mode) - character creation: faction + profession + fighter.
-//
-// Professions apply real bonuses to a fresh pilot; buildRpgStart assembles a
-// valid explore-save payload (ships as deeds, identity in flags); the menu
-// overlay only renders real game data and navigates.
+// FASE 3 — character creation: 15 facciones en tarjetas + caza + confirmación.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +22,7 @@ const { PROFESSIONS, professionOf, applyProfession } = await mod('js/rpg/rpg-cor
 const creation = await mod('js/rpg/rpg-core/creation.js');
 const player = await mod('js/rpg/rpg-core/player.js');
 const persist = await mod('js/rpg/rpg-core/persist.js');
+const factions = await mod('js/rpg/factions.js');
 const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = creation;
 
 // --- professions: real bonuses on a fresh pilot ---
@@ -48,24 +45,28 @@ const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = crea
   assert.ok(professionOf('trader'), 'case-insensitive lookup');
 }
 
-// --- validation: honest errors, no invented combos ---
+// --- validation: 15 factions from the catalog, legacy alias kept ---
 {
+  assert.equal(CREATION_FACTIONS.length, 15, 'fifteen selectable factions');
   const good = { name: 'Vex', faction: 'Rebel', profession: 'SCOUT', ship: 'X-WING' };
   assert.equal(validateCreation(good).ok, true);
   assert.equal(validateCreation({ ...good, name: '  ' }).ok, false, 'pilot needs a name');
-  assert.equal(validateCreation({ ...good, faction: 'Hutt' }).ok, false, 'factions are closed');
+  assert.equal(validateCreation({ ...good, faction: 'Hutt' }).ok, true, 'syndicates are selectable');
+  assert.equal(validateCreation({ ...good, faction: 'Partisans' }).ok, true, 'insurgents are selectable');
+  assert.equal(validateCreation({ ...good, faction: 'NOPE' }).ok, false, 'unknown factions rejected');
   assert.equal(validateCreation({ ...good, profession: 'JEDI' }).ok, false, 'professions are closed');
   assert.equal(validateCreation({ ...good, ship: '' }).ok, false, 'fighter is required');
-  assert.throws(() => buildRpgStart({ ...good, faction: 'Hutt' }), 'bad combo never builds');
+  assert.throws(() => buildRpgStart({ ...good, faction: 'NOPE' }), 'bad combo never builds');
 }
 
-// --- independent colonists: trusted by the Post, flying Rebel surplus ---
+// --- independent colonists: legacy Settlers -> Independent, flying Rebel surplus ---
 {
   const good = { name: 'Ash', faction: 'Settlers', profession: 'SCOUT', ship: 'X-WING' };
-  assert.equal(validateCreation(good).ok, true, 'settlers are a valid faction');
+  assert.equal(validateCreation(good).ok, true, 'settlers alias still valid');
   const s = buildRpgStart(good);
+  assert.equal(s.flags.faction, 'Independent', 'legacy canonicalizes');
   assert.equal(s.reputations.SETTLERS, 25, 'colonists start trusted');
-  assert.deepEqual(s.flags, { faction: 'Settlers', profession: 'SCOUT', ship: 'X-WING' });
+  assert.equal(s.flags.factionCatalogVersion, 1);
   assert.equal(s.properties[0].type, 'X-WING', 'surplus wing stored as the deed');
   const bad = persist.validateRpgSave({ version: 1, ...s });
   assert.ok(bad.ok, 'settler output passes the real save validator');
@@ -75,6 +76,14 @@ const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = crea
   assert.equal(t.player.credits, 300, 'trader credits still apply');
 }
 
+// --- syndicate: selectable and persisted with canonical id ---
+{
+  const s = buildRpgStart({ name: 'Vex', faction: 'Hutt', profession: 'MERCENARY', ship: 'SKIPRAY' });
+  assert.equal(s.flags.faction, 'Hutt');
+  assert.equal(s.flags.factionCatalogVersion, 1);
+  assert.ok(persist.validateRpgSave({ version: 1, ...s }).ok);
+}
+
 // --- buildRpgStart: valid explore-save payload with the ship as a deed ---
 {
   const s = buildRpgStart({ name: 'Vex', faction: 'Empire', profession: 'MERCENARY', ship: 'TIE_FIGHTER' });
@@ -82,7 +91,9 @@ const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = crea
   assert.equal(s.biome, START_WORLD.biome);
   assert.equal(s.player.name, 'Vex');
   assert.equal(s.player.maxHealth, 130, 'profession flowed into the pilot');
-  assert.deepEqual(s.flags, { faction: 'Empire', profession: 'MERCENARY', ship: 'TIE_FIGHTER' });
+  assert.equal(s.flags.faction, 'Empire');
+  assert.equal(s.flags.profession, 'MERCENARY');
+  assert.equal(s.flags.ship, 'TIE_FIGHTER');
   assert.equal(s.properties.length, 1, 'starter fighter stored');
   assert.equal(s.properties[0].kind, 'ship');
   assert.equal(s.properties[0].type, 'TIE_FIGHTER');
@@ -97,15 +108,16 @@ const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = crea
 {
   const src = read('js/rpg/planet-explore/world.js');
   for (const token of ['FACTION_TINTS', 'flags.faction', 'flags.profession']) assert.ok(src.includes(token), `world.js honors creation (${token})`);
+  for (const token of ['Hutt: 0x', 'Partisans: 0x', 'Independent: 0x']) assert.ok(src.includes(token), `world.js tints the 15 (${token})`);
   for (const token of ['rpgMenu', 'openMenu', 'closeMenu', 'Main menu', 'play.html']) assert.ok(src.includes(token), `world.js has the ingame menu (${token})`);
   const front = read('js/game/frontend.js');
   assert.ok(front.includes('IDC_GALAXY_BUTTON') && front.includes('Galaxy mode'), 'single-player menu has the Galaxy button');
   const main = read('js/main.js');
   assert.ok(main.includes('galaxy-create.js'), 'menu opens the creation overlay');
-  assert.ok(read('js/rpg/galaxy-create.js').includes('listStarterWings'), 'overlay queries real wings');
-  assert.ok(read('js/rpg/galaxy-create.js').includes('Settlers'), 'colonists always available');
-  assert.ok(read('js/rpg/planet-explore/world.js').includes('Settlers: 0x6fdc73'), 'settler tint in explore');
-  assert.ok(CREATION_FACTIONS.join() === 'Empire,Rebel,Underworld,Settlers', 'three launch factions + colonists');
+  const overlay = read('js/rpg/galaxy-create.js');
+  for (const token of ['listStarterWings', 'gc-card', 'gc-detail', 'engineShipFactionOf', 'factions.js', 'Siguiente', 'Confirmación', 'galaxy-seed']) assert.ok(overlay.includes(token), `overlay is the Fase 3 wizard (${token})`);
+  assert.ok(factions.getFaction('Independent') && factions.resolveFactionId('Settlers') === 'Independent', 'colonists path kept via alias');
+  assert.ok(factions.FACTIONS.length === 15, 'catalog wired to creation');
 }
 
 console.log('ok test-rpg-hito8-galaxy.mjs');

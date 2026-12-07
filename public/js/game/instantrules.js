@@ -12,11 +12,12 @@ const teamName = team => {
 };
 
 export class InstantRules {
-  constructor(world, human, message, net = false) {
+  constructor(world, human, message, net = false, solo = false) {
     this.world = world;
     this.human = human;
     this.message = message;
     this.net = net;
+    this.solo = !!solo;
     this.ended = false;
     this.wait = 0;
   }
@@ -28,6 +29,9 @@ export class InstantRules {
   }
 
   step(dt) {
+    // Órbita libre RPG (?orbit+solo): vuelo sin enemigos ni arbitraje;
+    // la sesión solo termina volviendo al mapa desde la pausa.
+    if (this.solo) return;
     const w = this.world,
       me = this.human();
     if ((this.wait -= dt) > 0 || w.winner) return;

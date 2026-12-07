@@ -5,6 +5,7 @@ import { openDialog, loadDialogs } from './dialogs.js';
 import { battlefrontResolver } from './battlefrontresolve.js';
 import { popCapSliders } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
+import { leaveTo } from '../leaveguard.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
@@ -239,6 +240,10 @@ export class Menus {
         this.pop();
         g.reopenReport();
       });
+    else if (!g.over && g.setup?.instant?.solo && g.rpgLink?.returnUrl)
+      // Órbita libre RPG: sin enemigos la batalla no termina sola; el piloto
+      // vuelve al mapa desde la pausa sin parte de victoria/derrota.
+      extraButton('IDC_SWR_ORBIT_RETURN', 'Return to map', () => leaveTo(g.rpgLink.returnUrl));
     else if (resolver) {
       const retreatDialog = (await loadDialogs())?.dialogs.get('IDD_RETREAT_DIALOG'),
         key = retreatDialog?.controls.find(c => c.id === 'IDC_AUTORESOLVE')?.text,

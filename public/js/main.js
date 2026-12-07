@@ -327,7 +327,16 @@ class Game {
     Game.loading = this;
     await this.showLoading(map);
 
-    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
+    // Órbita libre RPG (?orbit+solo): la estación EXACTA del planeta (tipo de
+    // la campaña, no la genérica de escaramuza) en la ranura de su dueño.
+    // El resto de ranuras conserva el comportamiento original.
+    const soloOrbit = !!this.setup.instant?.solo;
+    const soloStation = soloOrbit && this.setup.instant.station ? db.type(this.setup.instant.station) : null;
+    const soloOwner = String(this.setup.instant?.sowner || '').toUpperCase();
+    const stationType = (f, marker = null) => {
+      if (soloOrbit && soloStation && String(f || '').toUpperCase() === soloOwner && soloOwner) return soloStation;
+      return skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
+    };
     const factions = (this.artFactions = [...new Set(teamFactions)]);
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
@@ -558,6 +567,31 @@ class Game {
         if (p.id >= 0 && this.setup.campaign.tech?.[p.factionName] !== undefined) p.campaignTech = this.setup.campaign.tech[p.factionName];
     this.placeArgs = [map, teams, stationType];
     this.placeMap(map, teams, stationType);
+    // Órbita libre RPG (?orbit+solo): garantiza estaciones aunque el mapa no
+    // traiga ranuras TEAM_XX_SPACE_STATION. La del planeta (tipo exacto de la
+    // campaña, equipo de su dueño) y la propia para hangar. Sin marcadores,
+    // al centro del mapa, separadas para no solaparse.
+    if (soloOrbit && !this.setup.restore) {
+      try {
+        const cx = (world.min.x + world.max.x) / 2,
+          cy = (world.min.y + world.max.y) / 2;
+        const byFaction = f => teams.find(t => String(t.factionName || '').toUpperCase() === String(f || '').toUpperCase());
+        const putStation = (factionName, type, dx) => {
+          if (!type) return;
+          const t = byFaction(factionName);
+          if (!t || t.station) return;
+          const owner = world.players.find(p => p.team === t && p.id >= 0);
+          if (!owner) return;
+          const u = world.spawn(type, owner, cx + dx, cy, 0);
+          if (u) t.station = t.firstStation = u;
+        };
+        putStation(soloOwner, soloStation, 0);
+        const mine = String(this.setup.teamFactions?.[0] || '').toUpperCase();
+        if (mine && mine !== soloOwner) putStation(mine, skirmishStation(this.setup.teamFactions[0]), 1200);
+      } catch (err) {
+        console.warn('[orbit] fallback stations:', err?.message || err);
+      }
+    }
     if (this.setup.instant) {
       this.instant = new InstantBattle(this, this.setup.restore ? new Map() : placeInstantBattle(world, teams, this.setup));
       world.radarAlways = true;
@@ -566,7 +600,7 @@ class Game {
       // atacar), así que el duelo no se lo deja: orden directa + noAI para
       // que no la pise. La dogfight la lleva la IA de combate de la unidad.
       // Vigilante: si algo (IA, director) le quita la orden, se reemite.
-      if (this.setup.instant.duel && !this.setup.restore) {
+      if (this.setup.instant.duel && !this.setup.instant.solo && !this.setup.restore) {
         const game = this;
         // Solo escuadrones: el aparato obedece al suyo y ordenar a ambos los
         // bloquea entre sí.
@@ -1241,7 +1275,11 @@ class Game {
       if (!again && (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')))
         w.mapObjects.set(mapIndex, [new TacticalMarker(o, () => w.neutral)]);
       const team = /^TEAM_(\d\d)_/.exec(n);
-      if (this.setup.instant && (team || leftOutOfInstant(o.type))) continue;
+      // Órbita libre RPG (?orbit+solo): las ranuras de estación SÍ se
+      // procesan (lo demás táctico sigue omitido como en instant). Así la
+      // estación del planeta aparece con su ALO real.
+      const soloStationSlot = !!this.setup.instant?.solo && !!team && n.endsWith('SPACE_STATION');
+      if (this.setup.instant && !soloStationSlot && (team || leftOutOfInstant(o.type))) continue;
       if (this.setup.sandbox && team) continue;
       if (team) {
         const t = teams[+team[1]];
@@ -3688,6 +3726,74 @@ async function boot() {
       // spaceShooter: el duelo arranca en la cabina (modo arcade del creador)
       spaceShooter: true,
       instant: { turn: 0, duel: true, armies: [[ship], [eship]] }
+    });
+    return;
+  }
+  if (params.has('orbit')) {
+    // Órbita libre RPG (?orbit&ship=X): vuelo en solitario con tu caza, sin
+    // enemigos. Mismo arranque que el duelo (placeInstantBattle + cabina),
+    // bando rival vacío. La sim lo deja volar (guarda `solo`) y el menú de
+    // pausa ofrece volver al mapa con rpgReturn.
+    const wantShip = (params.get('ship') || '').trim();
+    const wantWing = (params.get('wing') || '').trim();
+    // Ala y aparato: se usa el primero que exista de verdad en los datos.
+    const pickName = n => {
+      const t = n && db.type(n);
+      return t && shipsOf(t).length ? n : '';
+    };
+    const ship = pickName(wantShip) || pickName(wantWing);
+    console.log('[orbit] ship want=%s wing=%s picked=%s', wantShip, wantWing, ship);
+    if (!ship) {
+      showMessage(`Orbit needs a ship (?orbit&ship=X-WING). Got ship=${wantShip || '-'} wing=${wantWing || '-'}.`);
+      return;
+    }
+    const raw = (params.get('map') || 'KUAT').trim();
+    const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const want = norm(raw);
+    const list = [...quickSpace, ...customMaps.space];
+    let mapFile = list.find(m => norm(m).includes(want)) || list.find(m => want && norm(m).includes(want)) || null;
+    if (!mapFile && /\.ted$/i.test(raw)) {
+      const hdr = await loadMapHeader(raw).catch(() => null);
+      if (hdr && hdr.kind !== 1) mapFile = raw;
+    }
+    mapFile ||= list.find(m => norm(m).includes('KUAT')) || list[0];
+    console.log('[orbit] map want=%s picked=%s of %d', params.get('map'), mapFile, list.length);
+    const unlock = () => {
+      try {
+        audio.unlock?.();
+      } catch {}
+      removeEventListener('pointerdown', unlock, true);
+      removeEventListener('keydown', unlock, true);
+    };
+    addEventListener('pointerdown', unlock, true);
+    addEventListener('keydown', unlock, true);
+    // Equipos reales del motor (el mapa ya canonizó: Empire/Rebel/Underworld
+    // o Neutral). Neutral existe en el db y no necesita estar en FACTIONS.
+    const canonTeam = n => {
+      const up = String(n || '').toUpperCase();
+      if (up === 'EMPIRE') return 'Empire';
+      if (up === 'REBEL') return 'Rebel';
+      if (up === 'UNDERWORLD') return 'Underworld';
+      if (up === 'NEUTRAL' && db.faction('Neutral')) return 'Neutral';
+      return null;
+    };
+    const teamA = canonTeam(params.get('faction')) || 'Empire';
+    const teamB = canonTeam(params.get('enemy')) || (teamA !== 'Rebel' ? 'Rebel' : 'Empire');
+    launch({
+      mode: 'space',
+      type: 'instant',
+      direct: true,
+      mapFile,
+      credits: 0,
+      popCap: 0,
+      fog: false,
+      teamFactions: [teamA, teamB],
+      players: [
+        { human: true, team: 0 },
+        { human: false, team: 1, difficulty: 'easy' }
+      ],
+      spaceShooter: true,
+      instant: { turn: 0, duel: true, solo: true, armies: [[ship], []], station: (params.get('station') || '').trim(), sowner: (params.get('sowner') || '').trim() }
     });
     return;
   }

@@ -461,7 +461,8 @@ async function run(m) {
         w,
         () => (m.observer ? null : w.players.find(p => p.id === m.viewer) || w.viewer),
         (...a) => events.push(['game', 'message', a.map(x => plain(x))]),
-        !!m.net
+        !!m.net,
+        !!m.setup?.instant?.solo
       )
     : null;
   const entity = id => w.units.find(u => u.id === id) || w.squads.find(q => q.id === id) || null;

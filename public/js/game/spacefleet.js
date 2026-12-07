@@ -153,6 +153,7 @@ export class SpaceDirector {
 
   init() {
     const w = this.w,
+      solo = !!this.game?.setup?.instant?.solo,
       sides = new Map();
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
@@ -197,8 +198,16 @@ export class SpaceDirector {
     }
     this.sides = sides;
     this.hangars = new Map();
-    if (this.conquest) this.countCraft();
-    else for (const S of sides.values()) this.openHangar(S);
+    // Órbita libre RPG (?orbit+solo): se abren hangares para poder aterrizar;
+    // en conquista/duelo el informe lo cubre countCraft como siempre.
+    // Sin oleadas que los vacíen, los aparatos de muestra bloquearían las
+    // pistas para siempre: se dejan libres de entrada.
+    if (this.conquest && !solo) this.countCraft();
+    else
+      for (const S of sides.values()) {
+        const H = this.openHangar(S);
+        if (solo && H) for (let i = 0; i < H.slots.length; i++) H.clear(i);
+      }
   }
 
   openHangar(S) {
@@ -421,6 +430,10 @@ export class SpaceDirector {
       this.refreshCrafts();
     }
     if (!this.conquest) this.waves(real);
+    else if (this.game?.setup?.instant?.solo && this.hangars)
+      // Órbita libre: sin oleadas, pero el tick restaura la escala de la
+      // nave al volver a bordo (handoff la encoge a 1e-4 al embarcar).
+      for (const H of this.hangars.values()) H.tick(real * (this.game.speed || 1));
     if (!this.conquest && w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
       this.fill();
@@ -529,6 +542,8 @@ export class SpaceDirector {
   outOfTickets() {
     const w = this.w;
     if (this.game.over || w.winner) return;
+    // Órbita libre RPG (?orbit+solo): sin enemigos, la sesión no termina sola.
+    if (this.game?.setup?.instant?.solo) return;
     const flying = new Map();
     for (const u of w.units) {
       if (u.dead || u.player.id < 0 || !u.isMobile || u.isStation || isDecor(u)) continue;

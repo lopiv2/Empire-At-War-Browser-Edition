@@ -1,9 +1,16 @@
-// HITO 4 - versioned RPG saves (player + world consequences).
+// FASE 5 + HITO 4 - versioned RPG saves (player + world consequences).
 //
 // Browser localStorage by default; an injected key/value store keeps this
 // unit-testable in Node. Galactic saves stay in savegame.js (.swrsave);
 // this file only persists the RPG layer (HITO 6 merges both).
-export const RPG_SAVE_VERSION = 1;
+// FASE 5: v2 añade facción canónica del catálogo. v1 sigue cargando y migra
+// sin sobrescribir: Settlers→Independent, sin facción→Independent seguro.
+import { resolveFactionId, FACTION_CATALOG_VERSION } from '../factions.js';
+
+export const RPG_SAVE_VERSION = 2;
+export const RPG_SAVE_LEGACY_VERSION = 1;
+// Facción segura para saves viejos sin facción: neutral, no beligerante.
+export const DEFAULT_PILOT_FACTION = 'Independent';
 
 const memFallback = new Map();
 const defaultStore = () => {
@@ -72,14 +79,51 @@ export const listSlots = (ns, store = defaultStore()) => {
 
 const RPG_NS = 'swr-rpg-save';
 
-/** Shape check: version + the RPG blocks HITO 4 persists. */
+/** Shape check: version + the RPG blocks HITO 4 persists. Accepts v1 (legacy) y v2. */
 export function validateRpgSave(s) {
   if (!s || typeof s !== 'object') return { ok: false, reason: 'not an object' };
-  if (s.version !== RPG_SAVE_VERSION) return { ok: false, reason: `bad version (want ${RPG_SAVE_VERSION})` };
+  if (s.version !== RPG_SAVE_VERSION && s.version !== RPG_SAVE_LEGACY_VERSION)
+    return { ok: false, reason: `bad version (want ${RPG_SAVE_VERSION} or ${RPG_SAVE_LEGACY_VERSION})` };
   for (const k of ['player', 'inventory', 'reputations', 'properties', 'collected']) {
     if (!(k in s)) return { ok: false, reason: `missing ${k}` };
   }
   return { ok: true, version: s.version, savedAt: s.savedAt || null };
+}
+
+/**
+ * Migra un save v1 o incompleto a v2 sin mutar el original.
+ * - Sin flags.faction → Independent (neutro y seguro).
+ * - Legacy Settlers → Independent (alias del catálogo).
+ * - Añade factionCatalogVersion y reputación base si falta.
+ * Nunca inventa progreso: conserva player/inventario/misiones/posición.
+ */
+export function migrateRpgSave(s) {
+  if (!s || typeof s !== 'object') return null;
+  const out = JSON.parse(JSON.stringify(s));
+  out.version = RPG_SAVE_VERSION;
+  out.player ||= { name: 'Pilot', level: 1, xp: 0, health: 100, maxHealth: 100, energy: 100, maxEnergy: 100, credits: 100 };
+  out.inventory ||= { items: {} };
+  out.reputations ||= {};
+  out.properties ||= [];
+  out.collected ||= [];
+  out.missions ||= { active: [], done: [] };
+  out.flags ||= {};
+  const canon = resolveFactionId(out.flags.faction) || DEFAULT_PILOT_FACTION;
+  const hadFaction = !!resolveFactionId(s.flags?.faction);
+  out.flags.faction = canon;
+  out.flags.factionCatalogVersion ??= FACTION_CATALOG_VERSION;
+  // Reputación base solo cuando el save no traía facción ni reputación:
+  // evita regalar standing a pilotos antiguos con historial propio.
+  if (!hadFaction && Object.keys(out.reputations).length === 0) {
+    if (canon === 'Independent') {
+      out.reputations.INDEPENDENT = 25;
+      out.reputations.SETTLERS = 25;
+    }
+  }
+  if (canon === 'Independent' && out.reputations.INDEPENDENT == null && out.reputations.SETTLERS != null) {
+    out.reputations.INDEPENDENT = 25;
+  }
+  return out;
 }
 
 export const saveRpg = (slot, state, store) => saveSlot(RPG_NS, RPG_SAVE_VERSION, slot, state, validateRpgSave, store);

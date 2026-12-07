@@ -71,7 +71,7 @@ function camDefaults() {
 }
 
 export class GalaxyMapView {
-  constructor({ container, planets = [], routes = [], lines = null, getOwner = null, isVisible = null, onSelect = null, onZoom = null } = {}) {
+  constructor({ container, planets = [], routes = [], lines = null, getOwner = null, isVisible = null, onSelect = null, onZoom = null, colorProvider = null } = {}) {
     this.container = container || document.body;
     this.planets = planets;
     this.routes = routes;
@@ -80,6 +80,10 @@ export class GalaxyMapView {
     this.isVisible = isVisible || (() => true);
     this.onSelect = onSelect || (() => {});
     this.onZoom = onZoom || (() => {});
+    // FASE RPG-2 (aditivo): proveedor opcional de colores por facción.
+    // Conquest no lo pasa y usa db como siempre; RPG inyecta el catálogo
+    // de 15 sin tocar Factions.xml. Sin proveedor, comportamiento intacto.
+    this.colorProvider = colorProvider || null;
     this.cam = camDefaults();
     const home = planets.find(p => !p.background) || planets[0];
     this.view = {
@@ -110,6 +114,14 @@ export class GalaxyMapView {
   }
 
   factionColor(owner) {
+    if (this.colorProvider) {
+      try {
+        const c = this.colorProvider(owner);
+        if (Array.isArray(c) && c.length >= 3 && c.every(Number.isFinite)) return c;
+      } catch {
+        /* cae a db */
+      }
+    }
     try {
       const f = db?.faction?.(owner);
       return rgb(f?.str('Color'));
@@ -130,6 +142,20 @@ export class GalaxyMapView {
   setOwners(map) {
     this.owners = new Map(map || []);
     this.refreshMarker();
+    this.drawLabels();
+  }
+
+  // FASE RPG-4 (aditivo): insignias por planeta sin reconstruir la escena.
+  // Map(index -> {war, presences, fleet, inbound, bases}). Solo repinta etiquetas.
+  setBadges(map) {
+    this.badges = new Map(map || []);
+    this.drawLabels();
+  }
+
+  // Planeta donde está el jugador (origen del viaje): triángulo invertido
+  // animado color oro sobre el planeta. Visible también con zoom.
+  setCurrent(i) {
+    this.currentPlanet = Number.isInteger(i) && i >= 0 ? i : -1;
     this.drawLabels();
   }
 
@@ -418,7 +444,7 @@ export class GalaxyMapView {
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
     this.nameHits = [];
-    if (this.view.zoom > 0.35) return;
+    if (this.view.zoom <= 0.35) {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (const p of this.planets) {
@@ -428,19 +454,84 @@ export class GalaxyMapView {
       const owner = this.ownerOf(p);
       const col = this.factionColor(owner);
       const css = `rgb(${Math.round(col[0] * 255)},${Math.round(col[1] * 255)},${Math.round(col[2] * 255)})`;
-      const label = this.planetViews[p.index]?.name || p.name;
+      const badge = this.badges?.get?.(p.index) || null;
+      const base = this.planetViews[p.index]?.name || p.name;
+      // Sufijos RPG configurables: presencia no territorial, bases, flotas.
+      // El color del dueño se conserva siempre; la guerra solo añade tag rojo + anillo.
+      let suffix = '';
+      if (badge?.inbound > 0) suffix += ` →${badge.inbound}`;
+      else if (badge?.fleet > 0) suffix += ` ·F${badge.fleet}`;
+      if (badge?.presences > 0) suffix += ` +${badge.presences}`;
+      if (badge?.bases > 0) suffix += ` ◆${badge.bases}`;
+      const warTag = badge?.war ? ' [WAR]' : '';
+      const label = base + suffix;
       ctx.font = '12px monospace';
-      const w = ctx.measureText(label).width;
+      const w = ctx.measureText(label + warTag).width;
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
       ctx.fillRect(at.x - 2, at.y - 9, w + 4, 18);
       ctx.fillStyle = css;
       ctx.fillText(label, at.x, at.y);
-      // Punto de dueño + punto de flota abstracta (RPG) junto a la etiqueta.
+      if (warTag) {
+        const wBase = ctx.measureText(label).width;
+        ctx.fillStyle = '#ff6a55';
+        ctx.fillText(warTag, at.x + wBase, at.y);
+      }
+      // Punto de dueño + anillo de conflicto (RPG) junto a la etiqueta.
       ctx.beginPath();
       ctx.arc(at.x - 8, at.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = css;
       ctx.fill();
+      // Puntos de influencia: cada facción presente colorea su punto.
+      // El color se resuelve como el del dueño (db para las 3 originales,
+      // catálogo para las 12 nuevas). Máx 3 para no saturar.
+      (badge?.presenceIds || []).slice(0, 3).forEach((fid, n) => {
+        const pc = this.factionColor(fid);
+        ctx.beginPath();
+        ctx.arc(at.x - 15 - n * 7, at.y, 2, 0, Math.PI * 2);
+        ctx.fillStyle = `rgb(${Math.round(pc[0] * 255)},${Math.round(pc[1] * 255)},${Math.round(pc[2] * 255)})`;
+        ctx.fill();
+      });
+      if (badge?.war) {
+        ctx.beginPath();
+        ctx.arc(at.x - 8, at.y, 5.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ff6a55';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       this.nameHits.push({ x: at.x - 2, y: at.y - 9, w: w + 4, h: 18, i: p.index });
     }
+    } // fin etiquetas (ocultas con zoom)
+    // Marcador de posición actual: triángulo invertido animado (oro), doble
+    // tamaño, siempre ARRIBA del planeta. Con zoom se ancla arriba en
+    // pantalla (el planeta llena la vista); sin zoom, sobre su etiqueta.
+    try {
+      const ci = this.currentPlanet;
+      const cp = Number.isInteger(ci) && ci >= 0 ? this.planets[ci] : null;
+      if (cp && !cp.background && this.isVisible(cp)) {
+        const at = this.overlayPoint(cp.pos, 0, 0);
+        if (at) {
+          const W = this.container.clientWidth || innerWidth;
+          const H = this.container.clientHeight || innerHeight;
+          const bob = Math.sin(Date.now() / 240) * 4;
+          let mx = at.x;
+          let my = at.y - 52 + bob;
+          if (this.view.zoom > 0.6) {
+            mx = Math.min(Math.max(at.x, 80), W - 80);
+            my = H * 0.12 + bob;
+          }
+          ctx.fillStyle = '#f0d64a';
+          ctx.beginPath();
+          ctx.moveTo(mx - 16, my - 12);
+          ctx.lineTo(mx + 16, my - 12);
+          ctx.lineTo(mx, my + 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(0,0,0,.65)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+    } catch { /* marcador opcional */ }
   }
 
   pick(sx, sy) {
@@ -674,8 +765,33 @@ export class GalaxyMapView {
       e.preventDefault();
       if (e.deltaY < 0 && this.view.dir < 0 && this.view.planet >= 0) this.zoomIn(this.view.planet);
       else if (e.deltaY > 0 && this.view.dir > 0) this.zoomOut();
-      else if (e.deltaY < 0 && this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-      else if (e.deltaY > 0 && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
+      else if (e.deltaY < 0 && this.zoomMap(-1)) {
+        this.anchorZoom(e.clientX, e.clientY);
+        // Acercar con la rueda hasta un planeta entra en su vista (igual que
+        // el doble clic): si no, se mira de cerca sin dossier. Se usa el
+        // planeta bajo el cursor y, si no hay, el seleccionado.
+        try {
+          const v = this.view;
+          if (v.dir === 0 && v.zoom === 0) {
+            const r = el.getBoundingClientRect();
+            let i = this.pick(e.clientX - r.left, e.clientY - r.top);
+            if (i < 0) i = this.selected;
+            const pl = i >= 0 ? this.planets[i] : null;
+            if (pl && !pl.background && pl.selectable !== false) {
+              let pr = PLANET_RADIUS;
+              try {
+                pr = pl.type?.num?.('Scale_Factor', 1) * PLANET_RADIUS || pl.radius || PLANET_RADIUS;
+              } catch {
+                pr = pl.radius || PLANET_RADIUS;
+              }
+              const dx = this.camera.position.x - pl.pos[0];
+              const dy = this.camera.position.y - pl.pos[1];
+              const dz = this.camera.position.z - (pl.pos[2] || 0);
+              if (dx * dx + dy * dy + dz * dz < (pr * 9) * (pr * 9)) this.zoomIn(i);
+            }
+          }
+        } catch { /* acercamiento manual sin ficha */ }
+      } else if (e.deltaY > 0 && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
     }, { passive: false });
     on(el, 'dblclick', e => {
       const r = el.getBoundingClientRect();

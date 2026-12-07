@@ -102,28 +102,44 @@
         root.innerHTML = `<div class="rpg-panel" style="padding:12px 16px;max-width:900px" id="galaxyPanel"><div class="rpg-h2">loading galaxy…</div></div>`;
         const panel = document.getElementById('galaxyPanel');
         try {
-          const [{ loadGalaxyData }, { createGalaxy, relationOf }, { tickGalaxy, summarizeGalaxy, restoreGalaxy }, { saveSlot, loadSlot }] =
+          const [{ loadGalaxyData }, modelMod, { tickGalaxy, summarizeGalaxy, restoreGalaxy }, { saveSlot, loadSlot }] =
             await Promise.all([
               import('./js/rpg/galaxy-sim/data.js'),
               import('./js/rpg/galaxy-sim/model.js'),
               import('./js/rpg/galaxy-sim/sim.js'),
               import('./js/rpg/rpg-core/persist.js')
             ]);
+          const { createGalaxy, relationOf, ensureFaction } = modelMod;
+          const { migrateSimToCatalog, validateGalaxySave } = modelMod;
           const seed = parseInt(q.get('galaxy') || '1', 10);
           const slot = q.get('slot') || 'auto';
           const data = await loadGalaxyData();
-          let g = createGalaxy(data, Number.isFinite(seed) ? seed : 1);
-          const validate = s => (s && s.version === 1 && Array.isArray(s.planets) ? { ok: true } : { ok: false, reason: 'bad shape' });
+          let freshIds = null;
+          try { freshIds = (await import('./js/rpg/factions.js')).factionIds(); } catch { freshIds = null; }
+          let g = createGalaxy(data, Number.isFinite(seed) ? seed : 1, freshIds || undefined);
+          try {
+            migrateSimToCatalog(g);
+            const { FACTIONS } = await import('./js/rpg/factions.js');
+            for (const f of FACTIONS.filter(x => !x.capabilities.canOwnPlanets)) {
+              try { ensureFaction(g, f.id); } catch {}
+            }
+          } catch {}
+          const validate = validateGalaxySave;
           const saved = loadSlot('swr-galaxy-save', slot, validate);
           if (saved.ok && saved.state.seed === g.seed) {
             g = restoreGalaxy(saved.state);
+            try { migrateSimToCatalog(g); } catch {}
           }
           const render = () => {
             const rows = g.factions
               .map(f => {
                 const held = g.planets.filter(p => p.owner === f.id);
                 const fleets = g.fleets.filter(x => x.owner === f.id).length;
-                return `<div class="rpg-row"><span><b>${f.id}</b> · ${held.length} worlds · ${fleets} fleets</span><span>${Math.round(f.credits)} cr</span></div>`;
+                const inf = g.influence?.[f.id]?.points || 0;
+                const bases = (g.bases || []).filter(b => b.owner === f.id).length;
+                const extra = (!f.canOwnPlanets || bases || inf) ? ` · ${inf} inf · ${bases} bases` : '';
+                const dead = f.alive === false ? ' · ☠' : '';
+                return `<div class="rpg-row"><span><b>${f.id}</b> · ${held.length} worlds · ${fleets} fleets${extra}${dead}</span><span>${Math.round(f.credits)} cr</span></div>`;
               })
               .join('');
             const wars = [];
@@ -147,12 +163,12 @@
               b.addEventListener('click', () => {
                 const a = b.dataset.a;
                 if (a === 'save') {
-                  saveSlot('swr-galaxy-save', 1, slot, summarizeGalaxy(g), validate);
+                  saveSlot('swr-galaxy-save', 2, slot, summarizeGalaxy(g), validate);
                   render();
                   return;
                 }
                 tickGalaxy(g, parseInt(a, 10));
-                saveSlot('swr-galaxy-save', 1, slot, summarizeGalaxy(g), validate);
+                saveSlot('swr-galaxy-save', 2, slot, summarizeGalaxy(g), validate);
                 render();
               })
             );

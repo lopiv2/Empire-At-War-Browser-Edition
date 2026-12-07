@@ -384,7 +384,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const { registerDemoGoods, createInventory, add, remove, count, list: invList } = await import('../rpg-core/inventory.js');
   const { createReputations, adjust, standingLabel, scoreOf } = await import('../rpg-core/reputation.js');
   const { createDeeds } = await import('../rpg-core/properties.js');
-  const { saveRpg, loadRpg } = await import('../rpg-core/persist.js');
+  const { saveRpg, loadRpg, migrateRpgSave } = await import('../rpg-core/persist.js');
   const { registerEconomyGoods, basePrice } = await import('../economy/goods.js');
   const { unitPrice, marketBuy, marketSell, stockOf } = await import('../economy/market.js');
   const { createSim, tickSim, summarizeSim, restoreSim, clearRaiders } = await import('../economy/simulation.js');
@@ -511,7 +511,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   // THREE.CapsuleGeometry grows along Y, so the geometry is baked onto Z.
   const avatarGeo = new THREE.CapsuleGeometry(8, 24, 4, 12);
   avatarGeo.rotateX(Math.PI / 2);
-  const FACTION_TINTS = { Empire: 0xe0352b, Rebel: 0x4fd2ff, Underworld: 0xffb13d, Settlers: 0x6fdc73 };
+  const FACTION_TINTS = { Empire: 0x4f8fd0, Rebel: 0xe0352b, Underworld: 0xffb13d, Settlers: 0x6fdc73, CorporateSector: 0x9db8c7, Hapes: 0xb98cff, Chiss: 0x2bd9c7, Mandalorian: 0x8a9a5b, Independent: 0x6fdc73, Hutt: 0xc98a2b, Pyke: 0x7dd7ff, BlackSun: 0x111111, CrimsonDawn: 0xff2b2b, Crymorah: 0x6a7cff, SonTuul: 0xd8b24a, Partisans: 0xff7a1a };
   const avatar = new THREE.Mesh(avatarGeo, new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 }));
   scene.add(avatar);
   // Galaxy-mode pilots wear their faction tint (set on restore below).
@@ -611,15 +611,26 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     });
   const restoreSave = () => {
     const r = loadRpg('explore');
-    if (!r.ok || r.state.seed !== seed || r.state.biome !== biome) return false;
-    Object.assign(player, r.state.player);
-    bag.items = { ...(r.state.inventory?.items || {}) };
-    Object.assign(reps, r.state.reputations || {});
-    Object.assign(flags, r.state.flags || {});
-    if (r.state.sim) sim = restoreSim(r.state.sim);
-    for (const m of r.state.missions?.active || []) if (m.status === 'active') board.active.push({ ...m });
-    for (const m of r.state.missions?.done || []) board.done.push({ ...m });
-    const gone = new Set(r.state.collected || []);
+    if (!r.ok) return false;
+    // FASE 5: migrar v1 en memoria (Settlers→Independent, sin facción→seguro).
+    // No se sobrescribe el slot aquí; persistNow() guardará v2 en el próximo cambio.
+    let st = r.state;
+    if (st.version === 1 || !st.flags?.faction) {
+      try {
+        st = migrateRpgSave(st) || st;
+      } catch {
+        /* sin migración: se usa tal cual */
+      }
+    }
+    if (st.seed !== seed || st.biome !== biome) return false;
+    Object.assign(player, st.player);
+    bag.items = { ...(st.inventory?.items || {}) };
+    Object.assign(reps, st.reputations || {});
+    Object.assign(flags, st.flags || {});
+    if (st.sim) sim = restoreSim(st.sim);
+    for (const m of st.missions?.active || []) if (m.status === 'active') board.active.push({ ...m });
+    for (const m of st.missions?.done || []) board.done.push({ ...m });
+    const gone = new Set(st.collected || []);
     for (const p of cast.pickups) {
       if (!gone.has(p.id)) continue;
       p.taken = true;
