@@ -10,7 +10,9 @@
 //             engine's heightAt/surfaceAt over the global field.
 //
 // Third-person tuning (speeds, jump, gravity) mirrors shooter.js constants
-// (FOOT/JUMP/GRAVITY); the avatar mesh is a placeholder capsule.
+// (FOOT/JUMP/GRAVITY); the avatar and the two locals wear authored ALO
+// infantry figures (same models + ALA clips as the land battles) once the
+// game data loads, with the old capsules as offline fallback.
 import { CELL as GEN_CELL, MAX_SIZE } from './gen.js';
 import { CHUNK_CELLS, LOAD_RADIUS, keyOf, chunkOf, selectChunks, sliceField, chunkArrays, pruneCache } from './chunks.js';
 import { SCATTER_BUDGET, scatterChunk, buildRockVariants, buildScatterMesh } from './scatter.js';
@@ -21,6 +23,17 @@ const JUMP_VEL = 70; // shooter.js JUMP
 const GRAVITY = 190; // shooter.js GRAVITY
 const EYE_BACK = 95; // chase camera distance behind the avatar
 const EYE_UP = 48; // chase camera height above the avatar
+const SOLDIER_H = 38; // target figure height in world units (~capsule height)
+// Hangar foot camera (spaceshooter.js FOOT): boom shortens to `aim` while
+// firing, and the eye slides `side` (in heights) over the shoulder.
+const FOOT_AIM = 1 - 0.55,
+  FOOT_SIDE = SOLDIER_H * 0.3;
+// Wrap an angle difference to [-PI, PI] for the body-turn lerp.
+const wrapAngle = a => {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+};
 const CHUNK_BUILD_PER_FRAME = 2; // mesh build budget: no hitches while walking
 
 // HITO 4 demo tuning (fixed barter prices; the HITO 5 market replaces them).
@@ -161,6 +174,160 @@ async function buildReferenceSky(THREE, biome) {
   }
 }
 
+// ALO soldier figure for avatar + NPCs (preview): the same authored
+// infantry models + ALA clips the land battles use (land.js memberAssets),
+// instead of the placeholder capsules. Battlefront (shooter.js) goes one
+// step further and drives the same skeletons with the procedural SoldierRig
+// for close soldiers; here plain IDLE/MOVE clips are enough to see how the
+// characters sit in the world, and the rig can be dropped in next.
+async function soldierFigure(typeNames, faction) {
+  try {
+    const [{ db, loadGameData }, { loadModel }, { loadALA, AnimState, animName }] = await Promise.all([
+      import('../../gamedata.js'),
+      import('../../model.js'),
+      import('../../ala.js')
+    ]);
+    dbReady ||= loadGameData(() => {});
+    await dbReady;
+    let type = null;
+    // Hardcoded infantry pick (back to the Rebel/Stormtrooper that moved):
+    // the hangar crewOf() pilot pick is out, its anims left the figure frozen.
+    for (const n of typeNames || []) {
+      try {
+        type = db.type(n);
+      } catch {}
+      if (type) break;
+    }
+    if (!type) {
+      for (const t of db.types.values()) {
+        try {
+          if (t.str('Land_Model_Name') && (t.categories?.() || new Set()).has('INFANTRY')) {
+            type = t;
+            break;
+          }
+        } catch {}
+      }
+    }
+    if (!type) return null;
+    const file = (type.str('Land_Model_Name') || '').trim();
+    if (!file) return null;
+    let over = '';
+    try {
+      const v = type.raw('Land_Model_Anim_Override');
+      if (v) for (let i = v.length - 1; i >= 0; i--) if (v[i]) over = v[i];
+    } catch {}
+    const base = file.replace(/\.alo$/i, '');
+    const clipOf = async kind => {
+      for (const name of [over, file, 'MOV_' + base, 'MOV_E' + base.slice(1)]) {
+        if (!name) continue;
+        try {
+          const a = await Promise.resolve(loadALA(animName(name, kind))).catch(() => null);
+          if (a) return a;
+        } catch {}
+      }
+      return null;
+    };
+    const inst = await loadModel(file).catch(() => null);
+    if (!inst) return null;
+    const [idle, move, attackidle, attack] = await Promise.all(['IDLE', 'MOVE', 'ATTACKIDLE', 'ATTACK'].map(clipOf));
+    // The soldier's real blaster bolt (what Battlefront draws): first visible
+    // projectile of its Projectile_Types, so length/width/tint/speed match.
+    let proj = null;
+    try {
+      for (const n of type.list('Projectile_Types')) {
+        let p = null;
+        try {
+          p = db.type(n);
+        } catch {}
+        if (!p) continue;
+        const pfile = (p.str('Land_Model_Name') || p.str('Space_Model_Name') || '').trim();
+        if (/INVISIBLE/i.test(pfile)) continue;
+        proj = p;
+        break;
+      }
+    } catch {}
+    let scale = 1;
+    try {
+      scale = type.num('Scale_Factor', 1) || 1;
+    } catch {}
+    return { type, file, inst, idle, move, attackidle, attack, proj, scale, AnimState };
+  } catch (e) {
+    console.warn('[explore] soldier figure failed:', e.message);
+    return null;
+  }
+}
+
+// Fits a loaded figure onto a ground holder: authored scale first, then
+// normalized so every soldier stands ~SOLDIER_H tall with its feet at z=0.
+function mountFigure(THREE, holder, fig) {
+  const inst = fig.inst;
+  inst.root.scale.setScalar(fig.scale || 1);
+  inst.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(inst.root);
+  const size = box.getSize(new THREE.Vector3());
+  if (size.z > 1) inst.root.scale.multiplyScalar(SOLDIER_H / size.z);
+  inst.root.updateMatrixWorld(true);
+  const grown = new THREE.Box3().setFromObject(inst.root);
+  if (Number.isFinite(grown.min.z)) inst.root.position.z -= grown.min.z;
+  const inner = new THREE.Group();
+  inner.add(inst.root);
+  holder.add(inner);
+  holder.updateMatrixWorld(true);
+  const states = {};
+  if (fig.idle) states.idle = new fig.AnimState(inst, fig.idle, { loop: true });
+  if (fig.move) states.move = new fig.AnimState(inst, fig.move, { loop: true });
+  // Aiming idle while firing, held (not restarted); one-shot ATTACK flash as
+  // fallback for models with no ATTACKIDLE (the previous behaviour).
+  if (fig.attackidle) states.attackidle = new fig.AnimState(inst, fig.attackidle, { loop: true });
+  if (fig.attack) states.attack = new fig.AnimState(inst, fig.attack, { loop: false });
+  if (states.idle) states.idle.pose();
+  return { ...fig, states, current: states.idle ? 'idle' : null, flash: false, height: SOLDIER_H };
+}
+
+// One ATTACK clip over whatever the figure is doing (avatar firing, only
+// when the model has no ATTACKIDLE to hold).
+function flashAttack(fig) {
+  if (!fig || (fig.states && fig.states.attackidle)) return;
+  const a = fig.states && fig.states.attack;
+  if (!a) return;
+  try {
+    a.done = false;
+    a.time = 0;
+    fig.flash = true;
+  } catch {}
+}
+
+function stepFigure(fig, dt, moving, firing) {
+  if (!fig || !fig.states) return;
+  dt = Math.min(0.05, Math.max(0, dt));
+  if (fig.flash) {
+    const a = fig.states.attack;
+    if (!a) fig.flash = false;
+    else {
+      try {
+        a.step(dt);
+      } catch {}
+      if (a.done) {
+        fig.flash = false;
+        const back = fig.states[moving && fig.states.move ? 'move' : 'idle'];
+        if (back) {
+          back.done = false;
+          back.time = 0;
+        }
+      }
+      return;
+    }
+  }
+  let want = 'idle';
+  if (firing && fig.states.attackidle) want = 'attackidle';
+  else if (moving && fig.states.move) want = 'move';
+  else if (!fig.states.idle) return;
+  if (fig.current !== want) fig.current = want;
+  try {
+    fig.states[want].step(Math.min(0.05, Math.max(0, dt)));
+  } catch {}
+}
+
 // HITO 7 POI flag: pole + glow marker + floating label.
 function makePoiMarker(THREE, label, color = '#7dffb0') {
   const group = new THREE.Group();
@@ -228,17 +395,20 @@ function buildCast(THREE, scene, heightAt, queryH, seed, side) {
   };
   const spawn = { x: side / 2, y: side / 2 };
   const npcs = [
-    { name: 'SORA', role: 'trader', color: 0xe8a33d, dx: 70, dy: 10 },
-    { name: 'KELL', role: 'guard', color: 0x6fdc73, dx: -60, dy: 50 }
+    { name: 'SORA', role: 'trader', color: 0xe8a33d, dx: 70, dy: 10, figureNames: ['Rebel_Infantry', 'Rebel_Trooper', 'Stormtrooper'] },
+    { name: 'KELL', role: 'guard', color: 0x6fdc73, dx: -60, dy: 50, figureNames: ['Stormtrooper', 'Rebel_Infantry'] }
   ].map(d => {
     const x = Math.min(side, Math.max(0, spawn.x + d.dx));
     const y = Math.min(side, Math.max(0, spawn.y + d.dy));
+    const holder = new THREE.Group();
+    holder.position.set(x, y, heightAt(queryH, x, y));
     const mesh = capsule(d.color);
-    mesh.position.set(x, y, heightAt(queryH, x, y) + 20);
+    mesh.position.z = 20;
+    holder.add(mesh);
     const tag = label(`${d.name} · ${d.role}`, '#ffd98a');
-    tag.position.set(x, y, mesh.position.z + 52);
-    scene.add(mesh, tag);
-    return { ...d, x, y, mesh, tag };
+    tag.position.set(x, y, holder.position.z + 20 + 52);
+    scene.add(holder, tag);
+    return { ...d, x, y, holder, mesh, tag, figure: null };
   });
   // Recursos repartidos por TODO el mapa (no solo alrededor del spawn):
   //determinista por semilla para que los saves sigan siendo consistentes.
@@ -506,14 +676,45 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     };
   }
 
-  // Provisional avatar: a capsule standing on the terrain.
+  // Avatar: capsule placeholder until the authored soldier figure loads
+  // (same ALO infantry + ALA clips the land battles use). The capsule stays
+  // as fallback when no game data is mounted.
   // NOTE: this engine is Z-up (height lives in position.z), while
   // THREE.CapsuleGeometry grows along Y, so the geometry is baked onto Z.
   const avatarGeo = new THREE.CapsuleGeometry(8, 24, 4, 12);
   avatarGeo.rotateX(Math.PI / 2);
   const FACTION_TINTS = { Empire: 0x4f8fd0, Rebel: 0xe0352b, Underworld: 0xffb13d, Settlers: 0x6fdc73, CorporateSector: 0x9db8c7, Hapes: 0xb98cff, Chiss: 0x2bd9c7, Mandalorian: 0x8a9a5b, Independent: 0x6fdc73, Hutt: 0xc98a2b, Pyke: 0x7dd7ff, BlackSun: 0x111111, CrimsonDawn: 0xff2b2b, Crymorah: 0x6a7cff, SonTuul: 0xd8b24a, Partisans: 0xff7a1a };
+  const avatarHolder = new THREE.Group();
   const avatar = new THREE.Mesh(avatarGeo, new THREE.MeshStandardMaterial({ color: 0x4fd2ff, roughness: 0.6 }));
-  scene.add(avatar);
+  avatar.position.z = 20;
+  avatarHolder.add(avatar);
+  scene.add(avatarHolder);
+  // NOTE: declared up here (not with the frame loop below): the figure
+  // upgrades below read it synchronously on their first pass, before the
+  // later declaration would have run (TDZ ReferenceError = NPCs stuck).
+  let dead = false;
+  let avatarFigure = null;
+  const upgradeAvatar = async () => {
+    // Empire pilots get a stormtrooper, everyone else a rebel soldier.
+    const imperial = flags.faction === 'Empire';
+    const fig = await soldierFigure(imperial ? ['Stormtrooper', 'Rebel_Infantry'] : ['Rebel_Infantry', 'Rebel_Trooper', 'Stormtrooper'], flags.faction);
+    if (!fig || dead || avatarFigure) return;
+    avatar.visible = false;
+    avatarFigure = mountFigure(THREE, avatarHolder, fig);
+    avatarHolder.updateMatrixWorld(true);
+    setupGun(avatarFigure).catch(() => {});
+  };
+  const upgradeNpcs = async () => {
+    for (const npc of cast.npcs) {
+      if (dead || npc.figure) continue;
+      const fig = await soldierFigure(npc.figureNames || ['Rebel_Infantry', 'Stormtrooper'], flags.faction);
+      if (!fig || dead || npc.figure) continue;
+      npc.mesh.visible = false;
+      npc.figure = mountFigure(THREE, npc.holder, fig);
+      npc.tag.position.set(npc.x, npc.y, npc.holder.position.z + SOLDIER_H + 14);
+      npc.holder.updateMatrixWorld(true);
+    }
+  };
   // Galaxy-mode pilots wear their faction tint (set on restore below).
 
   const camera = new THREE.PerspectiveCamera(70, 1, 1, side * 6 + 4000);
@@ -641,10 +842,16 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   };
   const restored = restoreSave();
   if (flags.faction && FACTION_TINTS[flags.faction]) avatar.material.color.setHex(FACTION_TINTS[flags.faction]);
+  // Authored figures load after the first frame so the world appears fast;
+  // the capsules they replace stay as fallback when no game data is mounted.
+  upgradeAvatar();
+  upgradeNpcs();
 
   let vy = 0; // vertical velocity
   let yaw = Math.PI / 4,
     pitch = 0.32;
+  let face = yaw, // body facing (turns toward the move, snaps to yaw aiming)
+    aimK = 0; // 0 hip .. 1 aiming: shortens the camera boom
   const keys = new Set();
   const onKey = (down, e) => {
     if (e.code === 'Space') e.preventDefault();
@@ -690,14 +897,160 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   document.addEventListener('visibilitychange', onVis);
   const onMouse = e => {
     if (document.pointerLockElement !== renderer.domElement) return;
-    yaw -= e.movementX * 0.0022; // shooter.js SENS
-    pitch = Math.min(1.2, Math.max(-0.2, pitch + e.movementY * 0.0022));
+    yaw -= e.movementX * 0.0032; // hangar foot look
+    pitch = Math.min(1, Math.max(-0.7, pitch + e.movementY * 0.0028));
   };
   addEventListener('mousemove', onMouse);
   const onClick = () => {
     if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock();
   };
   renderer.domElement.addEventListener('click', onClick);
+
+  // Hangar disembark gun (spaceshooter.js footFire): the soldier's own
+  // projectile colour (Projectile_Laser_Color, default blaster red), a plain
+  // additive cylinder P*1.1 long and P*0.05 across, travelling at P*FOOT_BOLT
+  // to the camera-ray hit. No engine particles in this preview: the bolt
+  // fades on impact instead of bursting.
+  const FOOT_BOLT = 70; // spaceshooter.js FOOT.bolt: bolt speed per unit of height
+  const SHOT = { cool: 0.22, range: 1400 }; // FOOT.every cadence; open-field reach
+  const bolts = [];
+  let lastShot = -9;
+  let mouseDown = false;
+  let sfxAudio = null;
+  // Arm a mounted figure with its gun: bolt colour + fire sound.
+  const setupGun = async f => {
+    if (!f || f.gun) return;
+    let col = [1, 90 / 255, 70 / 255];
+    if (f.proj) {
+      try {
+        const c = f.proj.vec('Projectile_Laser_Color', [255, 90, 70, 255]);
+        if (c && c.length >= 3) col = [c[0] / 255, c[1] / 255, c[2] / 255];
+      } catch {}
+    }
+    // Real fire sound: the SFX event of the soldier type (its weapon's when
+    // it lists several), as weaponswap.js fireSound() resolves it.
+    let fireSfx = '';
+    try {
+      const multi = f.type.list('Projectile_Types').length > 1;
+      fireSfx = ((multi && f.proj && f.proj.str('SFXEvent_Fire')) || f.type.str('SFXEvent_Fire') || '').trim();
+    } catch {}
+    try {
+      const { Audio } = await import('../../audio.js');
+      sfxAudio ||= new Audio();
+    } catch {}
+    f.gun = { col, fireSfx };
+  };
+  const _dir = new THREE.Vector3(),
+    _muz = new THREE.Vector3(),
+    _up = new THREE.Vector3(0, 1, 0);
+  // Tiny synthesized pew (no audio assets): short descending zap.
+  let pewCtx = null;
+  const pew = () => {
+    try {
+      pewCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (pewCtx.state === 'suspended') pewCtx.resume();
+      const t = pewCtx.currentTime,
+        o = pewCtx.createOscillator(),
+        g = pewCtx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(1800, t);
+      o.frequency.exponentialRampToValueAtTime(220, t + 0.12);
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      o.connect(g).connect(pewCtx.destination);
+      o.start(t);
+      o.stop(t + 0.13);
+    } catch {}
+  };
+  // Walker.muzzleWorld equivalent (hangar.js): the MUZZLE bone, else a point
+  // in holder space ( centred, a third of the height ahead, gun height).
+  const muzzleOf = (fig, holder, out) => {
+    try {
+      const bone = fig.inst.bones.find(b => /^MUZZLE/i.test(b.name));
+      if (bone) return bone.getWorldPosition(out);
+    } catch {}
+    return out.set(0, -fig.height * 0.3, fig.height * 0.62).applyMatrix4(holder.matrixWorld);
+  };
+  const shoot = () => {
+    const now = performance.now() / 1000;
+    if (now - lastShot < SHOT.cool) return;
+    const g = avatarFigure && avatarFigure.gun;
+    if (!g) return; // still arming: skip, no placeholder
+    lastShot = now;
+    avatarHolder.updateMatrixWorld(true);
+    const from = muzzleOf(avatarFigure, avatarHolder, _muz);
+    // Converge onto where the camera ray actually hits (terrain march, else
+    // max range): bolts fly straight to the aimed point.
+    camera.getWorldDirection(_dir);
+    let hx = camera.position.x + _dir.x * SHOT.range,
+      hy = camera.position.y + _dir.y * SHOT.range,
+      hz = camera.position.z + _dir.z * SHOT.range;
+    for (let t = 0; t <= SHOT.range; t += 10) {
+      const px = camera.position.x + _dir.x * t,
+        py = camera.position.y + _dir.y * t,
+        pz = camera.position.z + _dir.z * t;
+      if (pz <= heightAt(queryH, px, py) + 1) {
+        hx = px;
+        hy = py;
+        hz = pz;
+        break;
+      }
+    }
+    _dir.set(hx - from.x, hy - from.y, hz - from.z);
+    if (_dir.lengthSq() < 1e-6) _dir.set(Math.cos(yaw), Math.sin(yaw), 0);
+    _dir.normalize();
+    const dist = Math.hypot(hx - from.x, hy - from.y, hz - from.z) || 1,
+      P = avatarFigure.height,
+      len = P * 1.1,
+      r = P * 0.05;
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, len, 6),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(g.col[0], g.col[1], g.col[2]), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })
+    );
+    mesh.position.copy(from);
+    mesh.quaternion.setFromUnitVectors(_up, _dir);
+    scene.add(mesh);
+    bolts.push({ mesh, dir: _dir.clone(), left: dist, speed: P * FOOT_BOLT, fade: 0 });
+    flashAttack(avatarFigure);
+    // Real blaster SFX through the audio engine (flat, no listener wiring in
+    // this preview); synth pew only when the type names no event.
+    let heard = false;
+    try {
+      if (sfxAudio && g.fireSfx) {
+        sfxAudio.unlock();
+        heard = sfxAudio.play(g.fireSfx);
+      }
+    } catch {}
+    if (!heard) pew();
+  };
+  const onDown = e => {
+    if (e.button !== 0 || e.target !== renderer.domElement) return;
+    mouseDown = true;
+  };
+  const onUp = e => {
+    if (e.button === 0) mouseDown = false;
+  };
+  addEventListener('mousedown', onDown);
+  addEventListener('mouseup', onUp);
+  const stepBolts = dt => {
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i];
+      if (b.fade > 0) {
+        b.fade -= dt;
+        if (b.fade <= 0) {
+          scene.remove(b.mesh);
+          b.mesh.geometry.dispose();
+          b.mesh.material.dispose();
+          bolts.splice(i, 1);
+        } else b.mesh.material.opacity = Math.max(0, b.fade / 0.18);
+        continue;
+      }
+      const step = Math.min(b.left, b.speed * dt);
+      b.mesh.position.addScaledVector(b.dir, step);
+      b.left -= step;
+      if (b.left <= 1e-3) b.fade = 0.18;
+    }
+  };
 
   // Scoped overlay root: every RPG panel inherits the visual spec.
   // (Defined before any overlay so nothing hits the TDZ.)
@@ -713,7 +1066,30 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   const hudLine = hud.querySelector('span');
   const hudStream = hud.querySelector('.stream');
   hud.querySelector('.hint').textContent =
-    'click to look · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory · J contracts · Esc menu';
+    'click to look · click to shoot · WASD move · Shift run · Space jump · hold E interact · hold R ration · I inventory · J contracts · Esc menu';
+
+  // Crosshair like Battlefront ground mode (shooter.js drawReticle, default
+  // white cross + centre dot): fixed spread here, shown only while aiming
+  // (pointer locked, no panel open). Bolts converge onto its ray.
+  const cross = document.createElement('div');
+  cross.id = 'swr-cross';
+  cross.style.cssText = 'position:fixed;left:50%;top:50%;z-index:14;pointer-events:none;display:none;transform:translate(-50%,-50%)';
+  {
+    const parts = [];
+    const f = v => v.toFixed(2);
+    const line = (x1, y1, x2, y2) => parts.push(`<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"/>`);
+    line(3, 0, 9, 0);
+    line(-3, 0, -9, 0);
+    line(0, 3, 0, 9);
+    line(0, -3, 0, -9);
+    const shapes = parts.join('');
+    cross.innerHTML =
+      `<svg width="30" height="30" viewBox="-15 -15 30 30" fill="none" style="display:block">` +
+      `<g stroke="rgba(0,0,0,.55)" stroke-width="4">${shapes}</g>` +
+      `<g stroke="#ffffff" stroke-width="2">${shapes}</g>` +
+      `<circle r="2.1" fill="rgba(0,0,0,.55)"/><circle r="1.1" fill="#ffffff"/></svg>`;
+  }
+  container.appendChild(cross);
 
   // Bottom-right vitals: always-visible HP/EN/XP, same look as the inventory.
   const vitals = document.createElement('div');
@@ -1109,9 +1485,11 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   // Landed ship: the exact ALO fighter picked at creation, parked by the
   // spawn. Board it (E) to open the galaxy map and travel. The placeholder
   // hull shows until the real model arrives (or stays when no game data).
+  // Scale follows the soldier figure (SOLDIER_H ~= 1.8 m): a 12.5 m X-Wing
+  // is ~7 soldier heights long.
   const SHIP_DX = -150;
   const SHIP_DY = -90;
-  const SHIP_SIZE = 55; // target length in world units, whatever the authoring scale
+  const SHIP_SIZE = SOLDIER_H * 7; // target length in world units, whatever the authoring scale
   const spawnShip = () => {
     if (cast.ship) scene.remove(cast.ship.group);
     const type = flags.ship || 'Light shuttle';
@@ -1119,17 +1497,17 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     const y = Math.min(side, Math.max(0, side / 2 + SHIP_DY));
     const group = new THREE.Group();
     const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(34, 16, 8),
+      new THREE.BoxGeometry(150, 70, 30),
       new THREE.MeshStandardMaterial({ color: 0x4a5258, roughness: 0.55, metalness: 0.35 })
     );
-    hull.position.z = 8;
+    hull.position.z = 15;
     const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(34.5, 4, 2),
+      new THREE.BoxGeometry(151, 18, 8),
       new THREE.MeshStandardMaterial({ color: 0x9be7ff, emissive: 0x1a3a44, roughness: 0.4 })
     );
-    stripe.position.z = 11;
+    stripe.position.z = 32;
     const tag = makeTag(THREE, type, '#9be7ff');
-    tag.position.z = 40;
+    tag.position.z = 85;
     group.add(hull, stripe, tag);
     group.position.set(x, y, heightAt(queryH, x, y));
     scene.add(group);
@@ -1597,7 +1975,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     fpsAt = performance.now(),
     fps = 0;
   let last = performance.now();
-  let dead = false;
+  // (declared above with the avatar: the upgrades read it on first pass)
 
   // Real-time sun shadows, simplified battle pass: the chunk material is the
   // engine terrain shader, so it already samples lighting.shadowMap. What
@@ -1693,6 +2071,8 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     const strafe = uiOpen ? 0 : (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
     const wantSprint = !uiOpen && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
     const moving = fwd !== 0 || strafe !== 0;
+    // Firing like the hangar pilot: held left button with pointer locked.
+    const firing = !uiOpen && mouseDown && document.pointerLockElement === renderer.domElement;
     const sprinting = wantSprint && moving && spendEnergy(player, SPRINT_DRAIN * dt);
     if (!sprinting) restoreEnergy(player, ENERGY_REGEN * dt);
     const speed = sprinting ? RUN : WALK;
@@ -1707,11 +2087,38 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     pos.z = Math.max(groundZ, pos.z + vy * dt);
     if (pos.z === groundZ) vy = 0;
 
-    avatar.position.set(pos.x, pos.y, pos.z + 20);
-    avatar.rotation.z = yaw;
+    // Hangar walk: the body turns toward the move direction and snaps to the
+    // aim while firing (ATTACKIDLE pose); the camera boom shortens as you aim.
+    if (moving && !firing) {
+      const wx = Math.cos(yaw) * fwd + Math.sin(yaw) * strafe,
+        wy = Math.sin(yaw) * fwd - Math.cos(yaw) * strafe;
+      face += wrapAngle(Math.atan2(wy, wx) - face) * Math.min(1, dt * 10);
+    }
+    if (firing) face = yaw;
+    aimK += ((firing ? 1 : 0) - aimK) * Math.min(1, dt * 10);
+    if (firing) shoot();
+    avatarHolder.position.set(pos.x, pos.y, pos.z);
+    // Land holders face heading + PI/2 (the authored forward is -Y).
+    avatarHolder.rotation.z = face + Math.PI / 2;
+    stepFigure(avatarFigure, dt, moving, firing);
 
-    camera.position.set(pos.x - Math.cos(yaw) * EYE_BACK, pos.y - Math.sin(yaw) * EYE_BACK, pos.z + EYE_UP + Math.sin(pitch) * EYE_BACK);
-    camera.lookAt(pos.x, pos.y, pos.z + 24);
+    // NPCs idle on their posts, facing the avatar when it comes close.
+    for (const npc of cast.npcs) {
+      if (!npc.figure) continue;
+      npc.holder.position.set(npc.x, npc.y, heightAt(queryH, npc.x, npc.y));
+      npc.holder.rotation.z = Math.atan2(pos.y - npc.y, pos.x - npc.x) + Math.PI / 2;
+      stepFigure(npc.figure, dt, false, false);
+    }
+    stepBolts(dt);
+
+    const boom = EYE_BACK * (1 - FOOT_AIM * aimK),
+      sideShift = FOOT_SIDE * aimK,
+      camX = pos.x - Math.cos(yaw) * boom + Math.sin(yaw) * sideShift,
+      camY = pos.y - Math.sin(yaw) * boom - Math.cos(yaw) * sideShift;
+    let camZ = pos.z + EYE_UP + Math.sin(pitch) * boom;
+    camZ = Math.max(camZ, heightAt(queryH, camX, camY) + 8);
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(pos.x, pos.y, pos.z + (avatarFigure ? avatarFigure.height * 0.62 : 24));
     camera.updateMatrixWorld(); // keep matrixWorldInverse fresh for the ring projection below
     renderShadowMap();
 
@@ -1847,6 +2254,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       ` [${ring.dataset.dbg}]`;
     // Bottom-right vitals mirror the inventory bars every frame.
     vit.hp.style.width = `${Math.round((player.health / player.maxHealth) * 100)}%`;
+    cross.style.display = !uiOpen && document.pointerLockElement === renderer.domElement ? 'block' : 'none';
     vit.en.style.width = `${Math.round((player.energy / player.maxEnergy) * 100)}%`;
     vit.xp.style.width = `${player.level < MAX_LEVEL ? Math.round((player.xp / xpForLevel(player.level)) * 100) : 100}%`;
     vit.hpnum.textContent = `${Math.round(player.health)}/${player.maxHealth}`;
@@ -1931,10 +2339,19 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('visibilitychange', onVisBattle);
       removeEventListener('mousemove', onMouse);
+      removeEventListener('mousedown', onDown);
+      removeEventListener('mouseup', onUp);
       renderer.domElement.removeEventListener('click', onClick);
+      for (const b of bolts) {
+        scene.remove(b.mesh);
+        b.mesh.geometry.dispose();
+        b.mesh.material.dispose();
+      }
+      bolts.length = 0;
       hud.remove();
       dialog.remove();
       ring.remove();
+      cross.remove();
       invEl.remove();
       try {
         questEl.remove();
