@@ -18,7 +18,8 @@ export async function handleFieldRequest({ seed, n, biome }) {
     passability: f.passability,
     layers: f.layers,
     water: f.water,
-    clouds: f.clouds
+    clouds: f.clouds,
+    roles: f.roles || null
   };
 }
 

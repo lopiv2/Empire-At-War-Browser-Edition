@@ -18,11 +18,22 @@ const mod = f => import(new URL('file:///' + path.join(pub, f).replaceAll('\\', 
 }
 
 const gen = await mod('js/rpg/planet-explore/gen.js');
-assert.deepEqual(gen.SUPPORTED_BIOMES, ['arid', 'snow']);
+assert.deepEqual(gen.SUPPORTED_BIOMES, ['arid', 'snow', 'forest', 'grass', 'volcanic', 'swamp', 'urban']);
 assert.equal(gen.CELL, 20, 'CELL matches terrain.js');
 assert.equal(gen.MAX_SIZE, 128);
 
-for (const biome of ['arid', 'snow']) {
+// Relief budgets per biome (world units; must stay finite and sane).
+const BUDGET = {
+  arid: [-60, 60],
+  snow: [-110, 220],
+  forest: [-110, 170],
+  grass: [-80, 115],
+  volcanic: [-170, 300],
+  swamp: [-45, 75],
+  urban: [-35, 55]
+};
+
+for (const biome of gen.SUPPORTED_BIOMES) {
   // --- determinism: same seed => identical output ---
   const a = gen.makePlanetTerrain(1234, { n: 32, biome });
   const b = gen.makePlanetTerrain(1234, { n: 32, biome });
@@ -53,20 +64,34 @@ for (const biome of ['arid', 'snow']) {
     if (h < min) min = h;
     if (h > max) max = h;
   }
-  if (biome === 'arid') assert.ok(max <= 60 && min >= -60, `arid relief in budget (got ${min}..${max})`);
-  else assert.ok(max <= 220 && min >= -110, `snow relief in budget (got ${min}..${max})`);
+  const [lo, hi] = BUDGET[biome];
+  assert.ok(max <= hi && min >= lo, `${biome} relief in budget (got ${min}..${max})`);
 
-  // --- layers: valid indices, real textures, shader-safe params ---
-  const kinds = new Set();
-  for (const i of a.layerIndex) {
-    assert.ok(i < a.layers.length, `${biome}: layerIndex in range`);
-    const L = a.layers[i];
-    assert.ok(L.texture && L.texture.length > 3, `${biome}: layer has a real texture`);
-    assert.ok(Number.isFinite(L.tile) && L.tile > 0, `${biome}: sane tile`);
-    assert.ok(Number.isInteger(L.kind) && L.kind >= 0 && L.kind <= 16, `${biome}: sane kind`);
-    kinds.add(i);
+  if (biome === 'arid' || biome === 'snow') {
+    // --- baked biomes: valid indices, real textures, shader-safe params ---
+    const kinds = new Set();
+    for (const i of a.layerIndex) {
+      assert.ok(i < a.layers.length, `${biome}: layerIndex in range`);
+      const L = a.layers[i];
+      assert.ok(L.texture && L.texture.length > 3, `${biome}: layer has a real texture`);
+      assert.ok(Number.isFinite(L.tile) && L.tile > 0, `${biome}: sane tile`);
+      assert.ok(Number.isInteger(L.kind) && L.kind >= 0 && L.kind <= 16, `${biome}: sane kind`);
+      kinds.add(i);
+    }
+    assert.ok(kinds.size >= 3, `${biome}: at least 3 layers are actually used (got ${kinds.size})`);
+
+    // --- water/clouds shape mirrors authored maps ---
+    assert.ok(typeof a.water.mode === 'number' && typeof a.water.level === 'number', `${biome}: water shape`);
+    assert.ok(a.clouds.texture.endsWith('.tga'), `${biome}: clouds texture`);
+  } else {
+    // --- runtime biomes: role codes, no baked tables (resolved from a map) ---
+    assert.deepEqual(a.roles, gen.ROLES[biome], `${biome}: roles listed in order`);
+    assert.equal(a.layers, null, `${biome}: layers resolve at runtime, not baked`);
+    assert.equal(a.water, null, `${biome}: water resolves at runtime, not baked`);
+    assert.equal(a.clouds, null, `${biome}: clouds resolve at runtime, not baked`);
+    for (const i of a.layerIndex) assert.ok(i >= 0 && i < a.roles.length, `${biome}: role code in range`);
+    assert.ok(new Set(a.layerIndex).size >= 2, `${biome}: at least 2 roles are actually used`);
   }
-  assert.ok(kinds.size >= 3, `${biome}: at least 3 layers are actually used (got ${kinds.size})`);
 
   // --- shade default matches engine behavior (flat 254) ---
   assert.ok(
@@ -87,10 +112,6 @@ for (const biome of ['arid', 'snow']) {
       const step = Math.max(Math.abs(at(x + 1, y) - at(x - 1, y)) / 2, Math.abs(at(x, y + 1) - at(x, y - 1)) / 2);
       if (a.passability[i] === 256) assert.ok(step > 34 - 1e-6, `${biome}: blocked cells are steep`);
     }
-
-  // --- water/clouds shape mirrors authored maps ---
-  assert.ok(typeof a.water.mode === 'number' && typeof a.water.level === 'number', `${biome}: water shape`);
-  assert.ok(a.clouds.texture.endsWith('.tga'), `${biome}: clouds texture`);
 }
 
 // --- input validation (fail fast, no fake terrain) ---

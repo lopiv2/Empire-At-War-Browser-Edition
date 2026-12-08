@@ -157,6 +157,38 @@ const chunks = await mod('js/rpg/planet-explore/chunks.js');
   const snowOnly = { ...field, step: new Float32Array(96 * 96), layerIndex: new Uint8Array(96 * 96).fill(3) };
   assert.deepEqual(scatterChunk(snowOnly, 0, 0, 1, { kinds: [5] }), [], 'wrong kinds rejected');
 }
+const { scatterProps, PROP_BUDGET } = await mod('js/rpg/planet-explore/scatter.js');
+
+// --- scatterProps: real-model props, deterministic, filtered ---
+{
+  const forest = gen.makePlanetTerrain(4242, { n: 96, biome: 'forest' });
+  const cands = [
+    { file: 'T_ENDOR_TREE.ALO', kind: 'tree', scale: 1 },
+    { file: 'R_ROCK.ALO', kind: 'rock', scale: 1 },
+    { file: 'B_HUT.ALO', kind: 'building', scale: 1 }
+  ];
+  const allow = { tree: [0, 1], rock: [0, 1, 2], building: [0], prop: [0, 1] };
+  const mix = [0.65, 0.2, 0, 0.15];
+  const a = scatterProps(forest, forest.roles, cands, allow, 1, 1, 31337, { budget: PROP_BUDGET, mix });
+  const b = scatterProps(forest, forest.roles, cands, allow, 1, 1, 31337, { budget: PROP_BUDGET, mix });
+  assert.deepEqual(a, b, 'prop scatter is deterministic');
+  assert.ok(a.length <= PROP_BUDGET, 'prop budget respected');
+  assert.ok(a.length > 0, 'forest chunk 1,1 actually places props');
+  for (const p of a) {
+    assert.ok(cands.some(c => c.file === p.file), 'props come from the candidate list');
+    assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z), 'finite prop placement');
+    assert.ok(p.scale > 0.5 && p.scale < 2, 'sane prop scale');
+    assert.ok(p.rot >= 0 && p.rot < Math.PI * 2, 'valid prop yaw');
+  }
+  const counts = {};
+  for (const p of a) counts[p.kind] = (counts[p.kind] || 0) + 1;
+  assert.ok(!counts.building, 'zero-weight kinds never spawn');
+  const noTrees = scatterProps(forest, forest.roles, cands, { ...allow, tree: [] }, 1, 1, 31337, { budget: PROP_BUDGET, mix });
+  assert.ok(noTrees.every(p => p.kind !== 'tree'), 'disallowed kinds never spawn');
+  // Slope rejection: a cliff field places nothing.
+  const cliff = { ...forest, step: new Float32Array(96 * 96).fill(999) };
+  assert.deepEqual(scatterProps(cliff, forest.roles, cands, allow, 0, 0, 1, { budget: PROP_BUDGET, mix }), [], 'cliffs rejected');
+}
 
 // --- planet-worker.js: same grids off-thread (handler tested directly) ---
 {
@@ -177,6 +209,8 @@ const chunks = await mod('js/rpg/planet-explore/chunks.js');
     assert.ok(src.includes(token), `world.js streams chunks (${token})`);
   for (const token of ['drawSky', 'setPlanetEnvironment', 'landSkies', 'REFERENCE_MAPS', 'loadGameData'])
     assert.ok(src.includes(token), `world.js reuses authored skies (${token})`);
+  for (const token of ['biomeref', 'getBiomeReference', 'resolveWater', 'scatterProps', 'PROP_BUDGET', 'mountProps', 'propAllow'])
+    assert.ok(src.includes(token), `world.js resolves real layers/props (${token})`);
 }
 
 // --- rpg.html big-field demos ---
@@ -184,7 +218,9 @@ const chunks = await mod('js/rpg/planet-explore/chunks.js');
   const html = read('rpg.html');
   assert.ok(html.includes('rpg.html?planet=7&biome=arid&n=512'), 'links the big arid stream demo');
   assert.ok(html.includes('rpg.html?planet=7&biome=snow&n=512'), 'links the big snow stream demo');
+  assert.ok(html.includes('rpg.html?planet=7&biome=forest'), 'links the forest walk demo');
   assert.ok(html.includes('FIELD_MAX'), 'validates n against FIELD_MAX');
+  for (const b of ['forest', 'grass', 'volcanic', 'swamp', 'urban']) assert.ok(html.includes(b), `rpg.html documents ${b}`);
 }
 
 console.log('ok test-rpg-hito3.mjs');

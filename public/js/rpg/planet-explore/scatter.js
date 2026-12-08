@@ -107,3 +107,67 @@ export function buildScatterMesh(THREE, placements, geoms, material) {
   });
   return group;
 }
+
+// ---------------------------------------------------------------------------
+// Real-model props (trees, rocks, buildings): deterministic placements from
+// runtime-resolved candidates (biomeref.js pickProps). Pure like
+// scatterChunk: same seed + same candidates => same placements.
+// ---------------------------------------------------------------------------
+
+/** Max real-model props per chunk (each is its own Group of shared meshes). */
+export const PROP_BUDGET = 6;
+
+/**
+ * @param {object} field global field (heights, layerIndex, step, water).
+ * @param {string[]|null} roles role name per layer index (null = baked biomes).
+ * @param {object[]} candidates [{file, kind, scale}] in deterministic order.
+ * @param {object} allow {tree:[idx...], rock:[...], building:[...], prop:[...]} final layer indices.
+ * @param {number[]} mix [treeW, rockW, buildingW, propW] pick weights.
+ */
+export function scatterProps(field, roles, candidates, allow, cx, cy, seed, { budget = PROP_BUDGET, slopeMax = 30, mix = [1, 1, 1, 1] } = {}) {
+  const n = field.size;
+  const ox = cx * CHUNK_CELLS,
+    oy = cy * CHUNK_CELLS;
+  const w = Math.min(CHUNK_CELLS, n - ox),
+    hgt = Math.min(CHUNK_CELLS, n - oy);
+  if (w <= 2 || hgt <= 2 || !candidates.length) return [];
+  const kinds = ['tree', 'rock', 'building', 'prop'];
+  const totalMix = mix[0] + mix[1] + mix[2] + mix[3];
+  const waterOn = field.water && field.water.mode === 1 ? field.water.level : null;
+  const out = [];
+  for (let i = 0; i < budget * 6 && out.length < budget; i++) {
+    // kind by weight, then candidate by hash (stable for a candidate list)
+    const r = hash4(seed, cx, cy, i, 571) * (totalMix || 1);
+    let kind = kinds[3],
+      acc = 0;
+    for (let k = 0; k < 4; k++) {
+      acc += mix[k] || 0;
+      if (r < acc) {
+        kind = kinds[k];
+        break;
+      }
+    }
+    const pool = candidates.filter(c => c.kind === kind);
+    if (!pool.length) continue;
+    const cand = pool[Math.floor(hash4(seed, cx, cy, i, 577) * pool.length) % pool.length];
+    const gx = ox + SCATTER_MARGIN + Math.floor(hash4(seed, cx, cy, i, 583) * (w - 2 * SCATTER_MARGIN));
+    const gy = oy + SCATTER_MARGIN + Math.floor(hash4(seed, cx, cy, i, 589) * (hgt - 2 * SCATTER_MARGIN));
+    const gi = Math.min(n - 1, gy) * n + Math.min(n - 1, gx);
+    const layer = field.layerIndex[gi];
+    const allowed = (allow && allow[kind]) || null;
+    if (allowed && !allowed.includes(layer)) continue;
+    if (field.step && field.step[gi] > (kind === 'building' ? Math.min(8, slopeMax) : slopeMax)) continue;
+    const z = field.heights[gi];
+    if (waterOn !== null && z < waterOn + 1) continue;
+    out.push({
+      x: gx * CELL + (hash4(seed, cx, cy, i, 593) - 0.5) * CELL,
+      y: gy * CELL + (hash4(seed, cx, cy, i, 599) - 0.5) * CELL,
+      z,
+      file: cand.file,
+      kind,
+      scale: cand.scale * (0.85 + hash4(seed, cx, cy, i, 601) * 0.35),
+      rot: hash4(seed, cx, cy, i, 607) * Math.PI * 2
+    });
+  }
+  return out;
+}

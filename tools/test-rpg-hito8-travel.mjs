@@ -38,7 +38,12 @@ const persist = await mod('js/rpg/rpg-core/persist.js');
   assert.deepEqual(w, { id: 'TATOOINE', name: 'Tatooine', terrain: 'Desert', seed: travel.planetSeed('TATOOINE'), biome: 'arid' });
   assert.equal(travel.biomeForTerrain('Tundra Wastes'), 'snow', 'cold variants map to snow');
   assert.equal(travel.biomeForTerrain('Glacier Fields'), 'snow');
-  assert.equal(travel.biomeForTerrain('Forest Moon'), 'arid', 'undumped palettes fall back to arid (documented)');
+  assert.equal(travel.biomeForTerrain('Forest Moon'), 'forest', 'forest palettes resolve from real maps now');
+  assert.equal(travel.biomeForTerrain('Endor Jungle'), 'forest');
+  assert.equal(travel.biomeForTerrain('Naboo Grasslands'), 'grass');
+  assert.equal(travel.biomeForTerrain('Mustafar Volcanic'), 'volcanic');
+  assert.equal(travel.biomeForTerrain('Dagobah Swamp'), 'swamp');
+  assert.equal(travel.biomeForTerrain('Coruscant Urban'), 'urban');
 }
 
 // --- travel keeps the pilot, resets the planet ---
@@ -64,8 +69,10 @@ const persist = await mod('js/rpg/rpg-core/persist.js');
   const bad = persist.validateRpgSave({ version: 1, ...s });
   assert.ok(bad.ok, 'travel output passes the real save validator');
   assert.throws(() => travel.buildTravelState(pilot, 1.5, 'snow'), 'seed must be an integer');
-  assert.throws(() => travel.buildTravelState(pilot, 7, 'jungle'), 'biome must be known');
+  assert.throws(() => travel.buildTravelState(pilot, 7, 'void'), 'biome must be known');
   assert.throws(() => travel.buildTravelState(null, 7, 'arid'), 'pilot required');
+  for (const b of ['arid', 'snow', 'forest', 'grass', 'volcanic', 'swamp', 'urban'])
+    assert.equal(travel.buildTravelState(pilot, 7, b).biome, b, `${b} travels`);
 }
 
 // --- world.js parks YOUR ALO fighter and wires the galaxy map ---

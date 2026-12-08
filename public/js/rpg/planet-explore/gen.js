@@ -9,11 +9,20 @@
 //   snow <- _LAND_PLANET_HOTH_02.TED
 // (see tools/dump-terrain-reference.mjs). Nothing here is invented.
 //
+// The other biomes (forest, grass, volcanic, swamp, urban) carry no baked
+// layers on purpose: their layers, water, clouds, skies and props are
+// resolved at runtime from a real land map of that terrain
+// (planet Land_Tactical_Map -> loadMap), so everything stays vanilla.
+// generateField() outputs role codes for them (see ROLES); world.js rewrites
+// field.layers/water/clouds with the resolved map data before building.
+// The relief shapes and role rules below are procedural (ours), the look is
+// the game's.
+//
 // The module has zero imports on purpose: it must run in Node (tests),
 // Web Workers (HITO 3 chunk streaming) and the browser.
 export const CELL = 20; // must match CELL in public/js/game/terrain.js
 export const MAX_SIZE = 128; // single-mesh prototype cap (see PLANET_TERRAIN_AUDIT: no chunking yet)
-export const SUPPORTED_BIOMES = ['arid', 'snow'];
+export const SUPPORTED_BIOMES = ['arid', 'snow', 'forest', 'grass', 'volcanic', 'swamp', 'urban'];
 
 // Surface kinds follow public/js/game/landsurface.js SURFACES order:
 // 0 default, 1 grass, 2 dirt, 3 snow, 4 water, 5 concrete, 6 mud, 7 ice...
@@ -114,7 +123,75 @@ const layer = (
   hole: false
 });
 
-const BIOMES = {
+/** Role sets for the runtime-resolved biomes (role code order is final:
+ *  world.js resolves real map layers in this same order, so role codes read
+ *  as layer indices after resolution). Scatter allowlists reference them. */
+export const ROLES = {
+  forest: ['floor', 'grass', 'rock', 'mud'],
+  grass: ['grass', 'dry', 'rock', 'mud'],
+  volcanic: ['basalt', 'ash', 'rock', 'flow'],
+  swamp: ['mud', 'grass', 'rock', 'reed'],
+  urban: ['concrete', 'dirt', 'rock', 'plaza']
+};
+
+/** Which roles take procedural rock scatter (trees/buildings go through props). */
+export const SCATTER_ROLES = {
+  arid: null, // baked indices (legacy path)
+  snow: null,
+  forest: ['floor', 'grass'],
+  grass: ['grass', 'dry'],
+  volcanic: ['basalt', 'ash'],
+  swamp: ['mud', 'grass'],
+  urban: ['dirt']
+};
+
+/** Layer-role matchers over real texture names (case-insensitive), tried in
+ *  role order; unmatched roles fall back to the most frequent map layer. */
+export const ROLE_PATTERNS = {
+  forest: {
+    floor: [/dirt|floor|ground|soil/i],
+    grass: [/grass|fern|moss|leaf|forest/i],
+    rock: [/rock|stone|cliff|mount/i],
+    mud: [/mud|swamp|wet|dark|trail/i]
+  },
+  grass: {
+    grass: [/grass|meadow|lawn|field/i],
+    dry: [/dry|sand|dirt|worn|dust/i],
+    rock: [/rock|stone|cliff|mount/i],
+    mud: [/mud|wet|dark|soil/i]
+  },
+  volcanic: {
+    basalt: [/basalt|lava|volcan|obsidian|dark/i],
+    ash: [/ash|grey|gray|cinder|dust/i],
+    rock: [/rock|stone|cliff|mount/i],
+    flow: [/flow|magma|crack|glow|ember/i]
+  },
+  swamp: {
+    mud: [/mud|swamp|bog|marsh|wet/i],
+    grass: [/grass|reed|tuft|plant|moss/i],
+    rock: [/rock|stone|cliff/i],
+    reed: [/reed|tuft|plant|fern|tall/i]
+  },
+  urban: {
+    concrete: [/concret|city|urban|street|pave|asphalt|metal|duracrete/i],
+    dirt: [/dirt|ground|soil|dust/i],
+    rock: [/rock|stone|rubble/i],
+    plaza: [/plaza|tile|marble|floor|court/i]
+  }
+};
+
+/** Terrain strings (Planets.xml Terrain / db planet Terrain) per biome. */
+export const TERRAIN_RX = {
+  snow: /snow|ice|hoth|frost|tundra|glacier|arctic|polar|frozen/i,
+  forest: /forest|jungle|rainforest|wooded|kashyyyk|yavin/i,
+  grass: /grass|plains|savanna|steppe|meadow|prairie|pasture/i,
+  volcanic: /volcan|lava|mustafar/i,
+  swamp: /swamp|marsh|bog|dagobah|fen/i,
+  urban: /urban|city|coruscant|metropol/i,
+  arid: /desert|arid|barren|canyon|dune|wastes/i
+};
+
+export const BIOMES = {
   arid: {
     // Tatooine: water off, far below the dunes.
     water: {
@@ -237,6 +314,43 @@ const BIOMES = {
       layer('W_SnowIce_Rock.tga', 'W_SnowIce_Rock_B.tga', KIND.ICE, 215, 0, 0, [1, 1, 1], [1, 1, 1], 64), // 7 exposed icy rock
       layer('W_Snow_GrassRock00.tga', 'W_Temperate_GrassRock00_B.tga', KIND.GRASS, 215, 2.6005403995513916, 0, [1, 1, 1], [1, 1, 1], 64) // 8 sheltered slopes
     ]
+  },
+  // Runtime-resolved biomes: relief + role rules only (layers/water/clouds
+  // come from a real map of that terrain at boot; see biomeref.js).
+  forest: {
+    water: null,
+    clouds: null,
+    layers: null,
+    relief: { baseFreq: 0.02, baseAmp: 40, detailFreq: 0.1, detailAmp: 8, peakAmp: 60 },
+    roles: ROLES.forest
+  },
+  grass: {
+    water: null,
+    clouds: null,
+    layers: null,
+    relief: { baseFreq: 0.018, baseAmp: 26, detailFreq: 0.09, detailAmp: 7, peakAmp: 30 },
+    roles: ROLES.grass
+  },
+  volcanic: {
+    water: null,
+    clouds: null,
+    layers: null,
+    relief: { baseFreq: 0.015, baseAmp: 70, detailFreq: 0.08, detailAmp: 16, peakAmp: 150 },
+    roles: ROLES.volcanic
+  },
+  swamp: {
+    water: null,
+    clouds: null,
+    layers: null,
+    relief: { baseFreq: 0.022, baseAmp: 16, detailFreq: 0.11, detailAmp: 6, peakAmp: 0 },
+    roles: ROLES.swamp
+  },
+  urban: {
+    water: null,
+    clouds: null,
+    layers: null,
+    relief: { baseFreq: 0.02, baseAmp: 12, detailFreq: 0.1, detailAmp: 4, peakAmp: 0 },
+    roles: ROLES.urban
   }
 };
 
@@ -306,7 +420,7 @@ export function generateField(seed, n, biome = 'arid') {
         else if (patch(x, y, 1700, 0.05) > 0.58)
           L = 5; // dirt flats
         else L = patch(x, y, 2100, 0.13) > 0.5 ? 0 : 1; // sand variation
-      } else {
+      } else if (biome === 'snow') {
         if (h > baseAmp + peakAmp * 0.45)
           L = 6; // peaks
         else if (s > 26)
@@ -320,6 +434,57 @@ export function generateField(seed, n, biome = 'arid') {
         else if (patch(x, y, 1500, 0.09) > 0.6)
           L = 4; // rough ice
         else L = patch(x, y, 1900, 0.12) > 0.55 ? 1 : patch(x, y, 2300, 0.12) > 0.45 ? 2 : 0; // snow variation
+      } else if (biome === 'forest') {
+        // roles: 0 floor, 1 grass, 2 rock, 3 mud
+        if (s > 26)
+          L = 2; // crags
+        else if (h > baseAmp * 0.6)
+          L = 2; // high rock
+        else if (patch(x, y, 700, 0.05) > 0.62 && s < 10)
+          L = 3; // muddy clearings
+        else if (patch(x, y, 1100, 0.08) > 0.55)
+          L = 1; // mossy stretches
+        else L = patch(x, y, 1500, 0.12) > 0.5 ? 0 : 1; // floor/grass variation
+      } else if (biome === 'grass') {
+        // roles: 0 grass, 1 dry, 2 rock, 3 mud
+        if (s > 24)
+          L = 2; // bluffs
+        else if (h > baseAmp * 0.7)
+          L = 2; // high rock
+        else if (h < -baseAmp * 0.3 && patch(x, y, 700, 0.06) > 0.55)
+          L = 3; // low wet mud
+        else if (patch(x, y, 1100, 0.08) > 0.6)
+          L = 1; // dry worn patches
+        else L = patch(x, y, 1500, 0.12) > 0.45 ? 0 : 1; // grass variation
+      } else if (biome === 'volcanic') {
+        // roles: 0 basalt, 1 ash, 2 rock, 3 flow
+        if (s > 30)
+          L = 2; // caldera walls
+        else if (h > baseAmp * 0.55)
+          L = 2; // high crags
+        else if (patch(x, y, 700, 0.05) > 0.64 && s < 14)
+          L = 3; // fresh flows on flats
+        else if (patch(x, y, 1100, 0.08) > 0.58)
+          L = 1; // ash drifts
+        else L = 0; // basalt fields
+      } else if (biome === 'swamp') {
+        // roles: 0 mud, 1 grass, 2 rock, 3 reed
+        if (s > 22)
+          L = 2; // rare high rock
+        else if (patch(x, y, 700, 0.055) > 0.58 && s < 8)
+          L = 3; // reed beds on flats
+        else if (h > baseAmp * 0.2 || patch(x, y, 1100, 0.08) > 0.62)
+          L = 1; // drier hummocks
+        else L = 0; // mud and shallows
+      } else {
+        // urban — roles: 0 concrete, 1 dirt, 2 rock, 3 plaza
+        if (s > 20)
+          L = 2; // broken ground
+        else if (patch(x, y, 700, 0.045) > 0.62)
+          L = 3; // paved plazas
+        else if (patch(x, y, 1100, 0.08) > 0.6)
+          L = 1; // dirt lots
+        else L = 0; // city ground
       }
       layerIndex[i] = L;
     }
@@ -342,7 +507,8 @@ export function generateField(seed, n, biome = 'arid') {
     layers: B.layers,
     water: B.water,
     clouds: B.clouds,
-    passability
+    passability,
+    roles: B.roles || null // runtime-resolved biomes: role codes + names (world.js fills layers/water/clouds)
   };
 }
 
@@ -352,7 +518,7 @@ export function generateField(seed, n, biome = 'arid') {
  * of generateField() instead (see chunks.js). Deterministic.
  *
  * @param {number} seed any integer; drives relief, domain offset and patches.
- * @param {{n?: number, biome?: 'arid' | 'snow'}} opts n = cells per side (<= MAX_SIZE).
+ * @param {{n?: number, biome?: string}} opts n = cells per side (<= MAX_SIZE).
  */
 export function makePlanetTerrain(seed, { n = 96, biome = 'arid' } = {}) {
   if (!Number.isInteger(n) || n < 16 || n > MAX_SIZE) throw new Error(`n must be an integer in [16, ${MAX_SIZE}] (got ${n})`);

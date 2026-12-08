@@ -15,7 +15,7 @@
 // game data loads, with the old capsules as offline fallback.
 import { CELL as GEN_CELL, MAX_SIZE } from './gen.js';
 import { CHUNK_CELLS, LOAD_RADIUS, keyOf, chunkOf, selectChunks, sliceField, chunkArrays, pruneCache } from './chunks.js';
-import { SCATTER_BUDGET, scatterChunk, buildRockVariants, buildScatterMesh } from './scatter.js';
+import { SCATTER_BUDGET, scatterChunk, buildRockVariants, buildScatterMesh, scatterProps, PROP_BUDGET } from './scatter.js';
 
 const WALK = 60; // world units/s (CELL = 20, so ~3 cells/s)
 const RUN = 140; // Shift sprint
@@ -64,8 +64,8 @@ const REFERENCE_MAPS = {
  * Returns null when the reference map cannot load (plain bg color remains).
  */
 let dbReady = null;
-async function buildReferenceSky(THREE, biome) {
-  const status = [`map=${REFERENCE_MAPS[biome]}`];
+async function buildReferenceSky(THREE, biome, ref = null) {
+  const status = [`map=${(ref && ref.mapFile) || REFERENCE_MAPS[biome]}`];
   const done = extra => {
     const report = { ...extra, status: status.join(' | ') };
     console.info('[explore-sky]', report.status);
@@ -86,7 +86,7 @@ async function buildReferenceSky(THREE, biome) {
     dbReady ||= loadGameData(() => {});
     await dbReady;
     status.push(`db types=${db.types.size}`);
-    const map = await loadMap(REFERENCE_MAPS[biome]);
+    const map = (ref && ref.map) || (await loadMap(REFERENCE_MAPS[biome]));
     status.push(`envs=${(map.environments || []).length}`);
     const env = (map.environments || []).find(e => e.name !== 'Cinematic') || map.environments[0] || map.environment;
     if (!env) return done({ sky: null, ticks: [], drawSky: null, name: 'none', meshes: 0, reason: 'no-environment' });
@@ -445,6 +445,29 @@ function buildCast(THREE, scene, heightAt, queryH, seed, side) {
   return { npcs, pickups };
 }
 const SCATTER_KINDS = { arid: [5, 2], snow: [5, 7, 3] };
+// Real-model prop allowlists per biome (final layer indices; roles resolved
+// against the biome's layer order, baked indices for arid/snow).
+const PROP_ALLOW_ROLES = {
+  forest: { tree: ['floor', 'grass'], rock: ['floor', 'grass', 'rock'], building: ['floor'], prop: ['floor', 'grass'] },
+  grass: { tree: ['grass'], rock: ['grass', 'dry', 'rock'], building: ['dry'], prop: ['grass', 'dry'] },
+  volcanic: { tree: ['ash'], rock: ['basalt', 'ash', 'rock'], building: ['ash'], prop: ['basalt', 'ash'] },
+  swamp: { tree: ['mud', 'grass'], rock: ['mud', 'grass', 'rock'], building: ['grass'], prop: ['mud', 'grass'] },
+  urban: { tree: ['dirt', 'plaza'], rock: ['dirt'], building: ['concrete', 'dirt', 'plaza'], prop: ['concrete', 'dirt', 'plaza'] }
+};
+const PROP_ALLOW_BAKED = {
+  arid: { tree: [], rock: [5, 2, 7, 6], building: [5, 4], prop: [0, 1, 5, 6] },
+  snow: { tree: [], rock: [5, 7, 6], building: [5], prop: [0, 1, 2] }
+};
+// Kind pick weights [tree, rock, building, prop] per biome.
+const PROP_MIX = {
+  arid: [0, 0.5, 0.3, 0.2],
+  snow: [0, 0.6, 0.1, 0.3],
+  forest: [0.65, 0.2, 0, 0.15],
+  grass: [0.2, 0.5, 0, 0.3],
+  volcanic: [0.05, 0.7, 0, 0.25],
+  swamp: [0.5, 0.2, 0, 0.3],
+  urban: [0.15, 0.05, 0.6, 0.2]
+};
 
 /** Field generation off the main thread, sync fallback included. */
 async function ensureField(seed, n, biome) {
@@ -542,7 +565,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       throw new Error(`three.js incomplete (missing ${missing.join(', ')}) loaded from ${via} — hard-reload (Ctrl+Shift+R) or clear site data`);
     }
   }
-  const { makePlanetTerrain, CELL } = await import('./gen.js');
+  const { makePlanetTerrain, CELL, BIOMES, SCATTER_ROLES } = await import('./gen.js');
   const { stepPlane } = await import('./move.js');
   if (CELL !== GEN_CELL) throw new Error('gen/terrain CELL mismatch');
   const { buildTerrain, buildWater, heightAt } = await import('../../game/terrain.js');
@@ -585,16 +608,40 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(biome === 'snow' ? 0x9db8cc : 0xd8b98a);
+  const BG = { snow: 0x9db8cc, forest: 0x9fbf8e, grass: 0xa9c48e, volcanic: 0x8a6a5a, swamp: 0x7fa073, urban: 0x9aa0a8, arid: 0xd8b98a };
+  scene.background = new THREE.Color(BG[biome] ?? 0xd8b98a);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 0.9));
   const sun = new THREE.DirectionalLight(0xffffff, 1.2);
   sun.position.set(side * 0.3, side * 0.2, side * 0.6);
   scene.add(sun);
 
+  // Biome reference: baked tables (arid/snow) or real map data resolved from
+  // a planet of that terrain (layers, water, sky, props). Needs game data;
+  // without it the baked arid look remains and the sky falls back to color.
+  const { db, loadGameData } = await import('../../gamedata.js');
+  dbReady ||= loadGameData(() => {});
+  await dbReady;
+  const { getBiomeReference, resolveWater } = await import('./biomeref.js');
+  const { loadModel } = await import('../../model.js');
+  let biomeRef = null;
+  try {
+    biomeRef = await getBiomeReference(db, biome, BIOMES[biome], REFERENCE_MAPS[biome]);
+  } catch (e) {
+    console.warn('[explore] biome reference:', e.message);
+  }
+  if ((!biomeRef || !biomeRef.layers) && !BIOMES[biome].layers) {
+    // Runtime biome with no resolvable map (offline or unknown terrain):
+    // stay walkable on the baked arid tables instead of crashing the build.
+    console.warn('[explore] biome ref: no map for', biome, '— falling back to arid tables');
+    biomeRef = { layers: BIOMES.arid.layers, water: BIOMES.arid.water, clouds: BIOMES.arid.clouds, roles: null, map: null, mapFile: 'arid-fallback', props: [], source: 'arid-fallback' };
+  }
+  if (biomeRef)
+    console.info('[explore] biome ref:', biome, biomeRef.source, biomeRef.mapFile, `layers=${biomeRef.layers.length}`, `props=${biomeRef.props.length}`);
+
   // Reference skydome + authored light rig (falls back to bg color offline).
   let skyState = null;
   try {
-    skyState = await buildReferenceSky(THREE, biome);
+    skyState = await buildReferenceSky(THREE, biome, biomeRef);
   } catch (e) {
     console.warn('explore sky:', e.message);
   }
@@ -605,6 +652,52 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   // Height/surface facades: the global field (or single mesh terrain)
   // plugged into the engine queries, which only read documented fields.
+  // Role codes of runtime biomes already index the resolved layers in role
+  // order, so no layerIndex rewrite is needed: just swap the tables.
+  const applyBiomeRef = f => {
+    if (!biomeRef || !biomeRef.layers) return;
+    f.layers = biomeRef.layers;
+    f.water = resolveWater(biomeRef.water, biomeRef.refHeights || [], f.heights);
+    if (biomeRef.clouds) f.clouds = biomeRef.clouds;
+  };
+  // Numeric scatter/allow lists for a field (roles -> indices).
+  const kindsFor = f => {
+    if (f.roles) {
+      const want = (SCATTER_ROLES[biome] || []).map(r => (f.roles || []).indexOf(r)).filter(i => i >= 0);
+      if (want.length) return want;
+    }
+    return SCATTER_KINDS[biome] || [5];
+  };
+  const allowFor = f => {
+    const spec = PROP_ALLOW_ROLES[biome];
+    if (f.roles && spec) {
+      const out = {};
+      for (const k of ['tree', 'rock', 'building', 'prop']) out[k] = (spec[k] || []).map(r => f.roles.indexOf(r)).filter(i => i >= 0);
+      return out;
+    }
+    return PROP_ALLOW_BAKED[biome] || PROP_ALLOW_BAKED.arid;
+  };
+  // Mount real-model props into a group (geometries/materials are engine
+  // caches shared across chunks: eviction only removes the group).
+  const mountProps = (group, spots) => {
+    for (const p of spots) {
+      loadModel(p.file)
+        .then(inst => {
+          if (!inst || dead || !group.parent) return;
+          inst.root.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(inst.root);
+          if (Number.isFinite(box.min.z)) inst.root.position.z -= box.min.z;
+          const holder = new THREE.Group();
+          holder.add(inst.root);
+          holder.scale.setScalar(p.scale);
+          holder.position.set(p.x, p.y, p.z);
+          holder.rotation.z = p.rot;
+          holder.updateMatrixWorld(true);
+          group.add(holder);
+        })
+        .catch(() => {});
+    }
+  };
   let queryH,
     queryS,
     terrain,
@@ -616,6 +709,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
 
   if (!chunked) {
     const t = makePlanetTerrain(seed, { n, biome });
+    applyBiomeRef(t);
     terrain = t;
     const ground = await buildTerrain(t);
     groundMesh = ground;
@@ -623,9 +717,30 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     if (t.water && t.water.on) scene.add(await buildWater(t));
     queryH = t;
     queryS = t;
+    // Real-model props across the whole small map (one static group).
+    const propCands = (biomeRef && biomeRef.props) || [];
+    if (propCands.length) {
+      const allow = allowFor(t),
+        spots = [];
+      const gridN = Math.ceil(Math.max(1, n - 2) / CHUNK_CELLS);
+      for (let cx = 0; cx < gridN; cx++)
+        for (let cy = 0; cy < gridN; cy++)
+          spots.push(...scatterProps(t, t.roles, propCands, allow, cx, cy, seed, { budget: PROP_BUDGET, slopeMax: 30, mix: PROP_MIX[biome] || PROP_MIX.arid }));
+      if (spots.length) {
+        const pg = new THREE.Group();
+        scene.add(pg);
+        mountProps(pg, spots);
+        const prevDispose = disposeStream;
+        disposeStream = () => {
+          scene.remove(pg);
+          prevDispose();
+        };
+      }
+    }
   } else {
     const { resetLighting } = await import('../../model.js');
     const field = await ensureField(seed, n, biome);
+    applyBiomeRef(field);
     terrain = field;
     const facadeH = { size: field.size, heights: field.heights };
     const facadeS = { size: field.size, layers: field.layers, layerIndex: field.layerIndex, water: field.water };
@@ -639,7 +754,13 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
     let queue = [];
     let queueAt = { cx: -1, cy: -1 };
     const scatterGeoms = buildRockVariants(THREE, seed);
-    const scatterMat = new THREE.MeshStandardMaterial({ color: biome === 'snow' ? 0xcfd8e3 : 0xb09372, roughness: 1 });
+    const scatterMat = new THREE.MeshStandardMaterial({ color: biome === 'snow' ? 0xcfd8e3 : biome === 'volcanic' ? 0x6a5a52 : 0xb09372, roughness: 1 });
+    // Rock scatter kinds: baked indices for arid/snow, role indices otherwise.
+    const scatterKinds = kindsFor(field);
+    // Real-model props for this field: numeric allowlists per kind.
+    const propAllow = allowFor(field);
+    const propCands = (biomeRef && biomeRef.props) || [];
+    const propGroups = new Map(); // chunk key -> Group (models shared, just removed on evict)
 
     const disposeEntry = entry => {
       scene.remove(entry.root);
@@ -655,10 +776,20 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       const arrays = chunkArrays(sliced, slot);
       const root = new THREE.Group();
       root.add(new THREE.Mesh(meshFromArrays(THREE, arrays), material));
-      const placements = scatterChunk(field, spec.cx, spec.cy, seed, { budget: SCATTER_BUDGET, kinds: SCATTER_KINDS[biome] || [5] });
+      const placements = scatterChunk(field, spec.cx, spec.cy, seed, { budget: SCATTER_BUDGET, kinds: scatterKinds });
       if (placements.length) root.add(buildScatterMesh(THREE, placements, scatterGeoms, scatterMat));
       scene.add(root);
       loaded.set(keyOf(spec.cx, spec.cy, spec.lod), { root, lod: spec.lod, placements: placements.length });
+      // Real-model props (trees, rocks, buildings) on the close LOD only.
+      if (spec.lod === 0 && propCands.length) {
+        const spots = scatterProps(field, field.roles, propCands, propAllow, spec.cx, spec.cy, seed, { budget: PROP_BUDGET, slopeMax: 30, mix: PROP_MIX[biome] || PROP_MIX.arid });
+        if (spots.length) {
+          const pg = new THREE.Group();
+          scene.add(pg);
+          mountProps(pg, spots);
+          propGroups.set(keyOf(spec.cx, spec.cy, spec.lod), pg);
+        }
+      }
     };
 
     streamStats = { loaded, gridChunks, buildOne };
@@ -666,13 +797,22 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       for (const [, entry] of loaded) disposeEntry(entry);
       loaded.clear();
       queue = [];
+      for (const [, pg] of propGroups) scene.remove(pg);
+      propGroups.clear();
       for (const g of scatterGeoms) g.dispose();
       scatterMat.dispose();
       material.dispose();
     };
     // pruneCache lives in chunks.js; eviction disposal helper for the tick:
     streamStats.evict = wanted => {
-      for (const [, entry] of pruneCache(loaded, wanted)) disposeEntry(entry);
+      for (const [key, entry] of pruneCache(loaded, wanted)) {
+        disposeEntry(entry);
+        const pg = propGroups.get(key);
+        if (pg) {
+          scene.remove(pg);
+          propGroups.delete(key);
+        }
+      }
     };
   }
 
@@ -1603,7 +1743,7 @@ export async function createExploreWorld({ seed = 1, biome = 'arid', n = 96, con
       `<div data-dests><div class="rpg-dim">reading star charts…</div></div>` +
       `<div class="rpg-section">Manual coordinates</div>` +
       `<div class="rpg-row"><span>Seed <input data-tseed type="number" value="${seed}" style="width:90px;background:#020608;border:1px solid rgba(195,171,2,.4);color:#fdf8d4;padding:4px 6px;font:inherit"></span>` +
-      `<span>Biome <select data-tbiome style="background:#020608;border:1px solid rgba(195,171,2,.4);color:#fdf8d4;padding:4px 6px;font:inherit"><option value="arid">arid</option><option value="snow">snow</option></select>` +
+      `<span>Biome <select data-tbiome style="background:#020608;border:1px solid rgba(195,171,2,.4);color:#fdf8d4;padding:4px 6px;font:inherit">${['arid', 'snow', 'forest', 'grass', 'volcanic', 'swamp', 'urban'].map(b => `<option value="${b}"${b === biome ? ' selected' : ''}>${b}</option>`).join('')}</select>` +
       `<button class="rpg-btn" data-a="go-custom">Travel</button></span></div>` +
       `<div class="rpg-actions"><button class="rpg-btn" data-a="back">Back [Esc]</button></div>`;
     const destBox = travelEl.querySelector('[data-dests]');
