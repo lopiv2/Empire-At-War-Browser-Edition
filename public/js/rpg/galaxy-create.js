@@ -107,15 +107,15 @@ export async function openGalaxyCreate(cancel) {
   const panel = document.createElement('div');
   panel.className = 'gc-panel';
   panel.innerHTML =
-    `<h2>Galaxy mode — new pilot</h2><div class="gc-dim">1 Piloto · 2 Facción (15) · 3 Caza y confirmación. Empieza en el mapa galáctico.</div>` +
-    `<div class="gc-steps"><span class="gc-step" data-step="1">1 · Piloto</span><span class="gc-step" data-step="2">2 · Facción</span><span class="gc-step" data-step="3">3 · Confirmar</span></div>` +
-    `<div data-pane="1"><div class="gc-cols"><div class="gc-sec" data-sec="pilot"><h3>Pilot</h3><label>Pilot <input type="text" data-name value="Pilot" maxlength="24"></label><div class="gc-dim" style="margin-top:6px">Mundo inicial: seed ${START_WORLD.seed} · ${START_WORLD.biome} (el viaje viene después).</div></div>` +
+    `<h2>Galaxy mode — new pilot</h2><div class="gc-dim">1 Pilot · 2 Faction (15) · 3 Fighter & confirmation. Start on the galactic map.</div>` +
+    `<div class="gc-steps"><span class="gc-step" data-step="1">1 · Pilot</span><span class="gc-step" data-step="2">2 · Faction</span><span class="gc-step" data-step="3">3 · Confirm</span></div>` +
+    `<div data-pane="1"><div class="gc-cols"><div class="gc-sec" data-sec="pilot"><h3>Pilot</h3><label>Pilot <input type="text" data-name value="Pilot" maxlength="24"></label><div class="gc-dim" style="margin-top:6px">Starting world: seed ${START_WORLD.seed} · ${START_WORLD.biome} (travel comes later).</div></div>` +
     `<div class="gc-sec" data-sec="profession"><h3>Profession</h3></div></div></div>` +
-    `<div data-pane="2" hidden><div class="gc-sec"><h3>Facción — elige una de 15</h3><div class="gc-dim">Grandes potencias · regionales · sindicatos (redes, sin planetas) · insurgentes (bases/influencia). Pulsa una tarjeta para ver el detalle.</div><div class="gc-grid" data-sec="faction"></div><div class="gc-detail" data-detail hidden></div></div></div>` +
-    `<div data-pane="3" hidden><div class="gc-cols"><div class="gc-sec" data-sec="ship"><h3>Fighter</h3><div class="gc-dim">elige facción primero</div></div>` +
-    `<div class="gc-sec"><h3>Confirmación</h3><div class="gc-summary" data-summary>—</div></div></div></div>` +
+    `<div data-pane="2" hidden><div class="gc-sec"><h3>Faction — pick one of 15</h3><div class="gc-dim">Great powers · regionals · syndicates (networks, no planets) · insurgents (bases/influence). Click a card for details.</div><div class="gc-grid" data-sec="faction"></div><div class="gc-detail" data-detail hidden></div></div></div>` +
+    `<div data-pane="3" hidden><div class="gc-cols"><div class="gc-sec" data-sec="ship"><h3>Fighter</h3><div class="gc-dim">pick a faction first</div></div>` +
+    `<div class="gc-sec"><h3>Confirmation</h3><div class="gc-summary" data-summary>—</div></div></div></div>` +
     `<div class="gc-row"><button class="gc-btn" data-act="cancel">Back</button><span style="flex:1"></span>` +
-    `<button class="gc-btn" data-act="prev">Atrás</button><button class="gc-btn" data-act="next">Siguiente</button>` +
+    `<button class="gc-btn" data-act="prev">Previous</button><button class="gc-btn" data-act="next">Next</button>` +
     `<button class="gc-btn" data-act="start" disabled>Start RPG</button></div>` +
     `<div class="gc-err" hidden></div>`;
   root.appendChild(panel);
@@ -147,9 +147,9 @@ export async function openGalaxyCreate(cancel) {
       const f = getFaction(sel.faction);
       sum.innerHTML = f
         ? `<b>${sel.name || 'Pilot'}</b> · ${f.name} <span class="gc-dim">(${CATEGORIES[f.category]?.label || f.category})</span><br>` +
-          `<span class="gc-dim">Profesión:</span> ${sel.profession || '—'} · <span class="gc-dim">Caza:</span> ${sel.ship || '—'}<br>` +
-          `<span class="gc-dim">Bando táctico:</span> ${f.engineRef.faction} · <span class="gc-dim">Naves:</span> ${f.engineRef.shipFaction} · <span class="gc-dim">Territorio:</span> ${f.capabilities.territoryMode}`
-        : 'Elige piloto, facción y caza para activar Start.';
+          `<span class="gc-dim">Profession:</span> ${sel.profession || '—'} · <span class="gc-dim">Fighter:</span> ${sel.ship || '—'}<br>` +
+          `<span class="gc-dim">Tactical side:</span> ${f.engineRef.faction} · <span class="gc-dim">Ships:</span> ${f.engineRef.shipFaction} · <span class="gc-dim">Territory:</span> ${f.capabilities.territoryMode}`
+        : 'Pick a pilot, faction and fighter to enable Start.';
     }
   };
   const pick = (sec, id, btn) => {
@@ -189,15 +189,15 @@ export async function openGalaxyCreate(cancel) {
       `<h4><span style="color:${f.color}">■</span> ${f.name} <span class="gc-dim">· ${f.shortName} · ${cat?.label || f.category}</span></h4>` +
       `<div>${f.description}</div>` +
       `<dl class="gc-kv">` +
-      `<dt>Continuidad</dt><dd>${f.continuity} <span class="gc-dim">· ${f.loreNote || ''}</span></dd>` +
-      `<dt>Situación</dt><dd>${f.eraStatus} <span class="gc-dim">· ${f.eraNote || ''}</span></dd>` +
-      `<dt>Política</dt><dd>${f.politics}</dd>` +
-      `<dt>Militar</dt><dd>${f.military}</dd>` +
-      `<dt>Economía</dt><dd>${f.economy}</dd>` +
-      `<dt>Diplomacia</dt><dd>${f.diplomacy}</dd>` +
-      `<dt>IA</dt><dd>${f.aiProfile}</dd>` +
-      `<dt>Territorio</dt><dd>${f.capabilities.territoryMode} <span class="gc-dim">· planetas:${f.capabilities.canOwnPlanets ? 'sí' : 'no'} bases:${f.capabilities.canOwnBases ? 'sí' : 'no'} flotas:${f.capabilities.canHaveFleets ? 'sí' : 'no'}</span></dd>` +
-      `<dt>Motor</dt><dd>bando ${f.engineRef.faction} · naves ${f.engineRef.shipFaction} <span class="gc-dim">· ${f.engineRef.reason}</span></dd>` +
+      `<dt>Continuity</dt><dd>${f.continuity} <span class="gc-dim">· ${f.loreNote || ''}</span></dd>` +
+      `<dt>Status</dt><dd>${f.eraStatus} <span class="gc-dim">· ${f.eraNote || ''}</span></dd>` +
+      `<dt>Politics</dt><dd>${f.politics}</dd>` +
+      `<dt>Military</dt><dd>${f.military}</dd>` +
+      `<dt>Economy</dt><dd>${f.economy}</dd>` +
+      `<dt>Diplomacy</dt><dd>${f.diplomacy}</dd>` +
+      `<dt>AI</dt><dd>${f.aiProfile}</dd>` +
+      `<dt>Territory</dt><dd>${f.capabilities.territoryMode} <span class="gc-dim">· planets:${f.capabilities.canOwnPlanets ? 'yes' : 'no'} bases:${f.capabilities.canOwnBases ? 'yes' : 'no'} fleets:${f.capabilities.canHaveFleets ? 'yes' : 'no'}</span></dd>` +
+      `<dt>Engine</dt><dd>side ${f.engineRef.faction} · ships ${f.engineRef.shipFaction} <span class="gc-dim">· ${f.engineRef.reason}</span></dd>` +
       `</dl>` +
       `<div class="gc-dim">${f.territories.note || ''}${f.territories.zones?.length ? ' · ' + f.territories.zones.join(' · ') : ''}</div>`;
   };

@@ -115,7 +115,7 @@ const { validateCreation, buildRpgStart, CREATION_FACTIONS, START_WORLD } = crea
   const main = read('js/main.js');
   assert.ok(main.includes('galaxy-create.js'), 'menu opens the creation overlay');
   const overlay = read('js/rpg/galaxy-create.js');
-  for (const token of ['listStarterWings', 'gc-card', 'gc-detail', 'engineShipFactionOf', 'factions.js', 'Siguiente', 'Confirmación', 'galaxy-seed']) assert.ok(overlay.includes(token), `overlay is the Fase 3 wizard (${token})`);
+  for (const token of ['listStarterWings', 'gc-card', 'gc-detail', 'engineShipFactionOf', 'factions.js', 'Previous', 'Confirmation', 'galaxy-seed']) assert.ok(overlay.includes(token), `overlay is the Fase 3 wizard (${token})`);
   assert.ok(factions.getFaction('Independent') && factions.resolveFactionId('Settlers') === 'Independent', 'colonists path kept via alias');
   assert.ok(factions.FACTIONS.length === 15, 'catalog wired to creation');
 }

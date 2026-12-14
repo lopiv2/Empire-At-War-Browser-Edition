@@ -1,7 +1,7 @@
-// SWR Debug API — HITO 0/9-lite. Solo lectura del núcleo + escrituras dev vía
-// el pipeline de cheats existente. Sin modifies al núcleo, sin datos falsos:
-// lo no implementado devuelve { ok:false, reason } en vez de inventar.
-// Seguro en Node (sin top-level DOM): todo acceso a document/window es lazy.
+// SWR Debug API — MILESTONE 0/9-lite. Core read-only + dev writes via
+// the existing cheat pipeline. No core changes, no fake data:
+// unimplemented returns { ok:false, reason } instead of inventing.
+// Node-safe (no top-level DOM): all document/window access is lazy.
 const G = () => globalThis.game || null;
 
 export const isDebugEnabled = () => {
